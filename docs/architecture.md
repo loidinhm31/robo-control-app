@@ -349,15 +349,14 @@ flowchart LR
 | `fleet_select`          | `FleetSelectCommand` (entity_id)                                                | FleetSelector                |
 | `audio_control`         | `{ command: "start" \| "stop" }`                                                | VoiceControls                |
 | `tts_command`           | `{ text: string }`                                                              | VoiceControls                |
-| `audio_stream`          | Frozen target: `WalkieAudioFrameMetadata` + exactly one F32LE binary attachment | VoiceControls walkie capture |
+| `audio_stream`          | `WalkieAudioFrameMetadata` + exactly one F32LE binary attachment                | VoiceControls walkie capture |
 | `voice_command_control` | browser voice stream lifecycle (`start` / `stop`)                               | Voice Commands               |
 | `voice_command_audio`   | browser microphone Float32 frames with stream metadata                          | Voice Commands               |
 | `stream_control`        | `{ command: "start" \| "stop", video_enabled, target_fps }`                     | CameraViewer demand control  |
 
 `video_frame` is delivered as a Socket.IO binary event: the first callback argument is frame metadata (`timestamp`, `capture_timestamp_ms`, `frame_id`, dimensions, `codec`) and the second argument is the JPEG bytes as `ArrayBuffer | Uint8Array`. The browser does not handle legacy JSON byte arrays.
 
-`audio_stream` frozen target contract after coordinated cutover is also a
-Socket.IO binary event. The first callback argument is
+`audio_stream` is a Socket.IO binary event. The first callback argument is
 walkie metadata:
 
 ```text
@@ -374,12 +373,9 @@ walkie metadata:
 ```
 
 The second callback argument is exactly one `Float32Array` or `ArrayBuffer`
-attachment of `sample_count * 4` bytes. After cutover, browser walkie capture
-owns 20 ms mono frame pacing at the actual `AudioContext.sampleRate`. Legacy
-`{ audio_data }` JSON payloads are not part of the frozen target contract after
-coordinated deployment. Phase 01 freezes the future wire shape only; the
-current runtime path stays on legacy JSON walkie payloads until the backend
-cutover lands in a coordinated phase.
+attachment of `sample_count * 4` bytes. Browser walkie capture owns 20 ms mono
+frame pacing at the actual `AudioContext.sampleRate`. Legacy `{ audio_data }`
+walkie payloads are rejected.
 
 ### STT Source Split
 
@@ -416,18 +412,17 @@ sequenceDiagram
 
 - `use-browser-voice-capture` owns microphone permission, `AudioContext`,
   `AudioWorkletNode`, analyser, frame batching, and exact-once stop behavior.
-- Current runtime emits roughly 50 ms legacy JSON `Float32` frames at 16 kHz.
-  Frozen target after cutover is 20 ms binary frames at the actual
-  `AudioContext.sampleRate`.
+- Browser voice-command capture remains a separate lifecycle-scoped JSON path;
+  binary 20 ms walkie capture is owned by `use-walkie-capture`.
 - Teardown runs on explicit stop, mode switch, unmount, disconnect, auth failure, and startup errors.
 - Walkie-talkie and manual TTS stay on their existing paths and must release resources before browser capture can reactivate.
 
 ### Walkie Capture Contract
 
-- Frozen target: `VoiceControls` walkie mode emits 20 ms mono `f32le` frames on
-  `audio_stream`.
-- Current runtime path remains legacy single-argument JSON
-  `{ audio_data: number[] }` until coordinated cutover.
+- `VoiceControls` walkie mode emits 20 ms mono `f32le` frames on `audio_stream`.
+- `use-walkie-capture` owns session UUIDs, frame IDs, analyser state, pending
+  startup cancellation, and exact resource cleanup.
+- Legacy single-argument `{ audio_data: number[] }` walkie payloads are rejected.
 - The UI never sends authoritative rover routing fields with walkie frames.
 - Web ingress budget is 40 ms. Rover walkie playback queue budget is 80 ms.
 - Rover TTS playback budget is 1,000 ms with a 60 ms full-buffer stall failure.

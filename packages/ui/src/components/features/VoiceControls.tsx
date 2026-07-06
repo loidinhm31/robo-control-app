@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type {
-  LegacyWalkieAudioPayload,
   SpeechTranscription,
   SttStatus,
   TtsCommandAck,
@@ -23,6 +22,7 @@ import {
   useBrowserVoiceCapture,
   type BrowserVoiceSocket,
 } from "../../hooks/use-browser-voice-capture";
+import { useWalkieCapture } from "../../hooks/use-walkie-capture";
 import { DraggablePanel } from "../organisms";
 import { StatusBadge } from "../atoms";
 import { InputWithAction } from "../molecules";
@@ -36,7 +36,6 @@ import {
 import { VoiceAlertRegion } from "./voice-alert-region";
 import { VoiceConfigCard } from "./voice-config-card";
 
-const WALKIE_PROCESSOR_NAME = "walkie-talkie-capture";
 const TTS_DISABLE_DELAY_MS = 300;
 const TTS_CONFIG_DEBOUNCE_MS = 250;
 
@@ -57,83 +56,6 @@ interface VoiceControlsProps {
     message: string,
     type?: "info" | "success" | "error" | "warning",
   ) => void;
-}
-
-interface WalkieResources {
-  audioContext: AudioContext;
-  mediaStream: MediaStream;
-  sourceNode: MediaStreamAudioSourceNode;
-  analyserNode: AnalyserNode;
-  workletNode: AudioWorkletNode;
-  animationFrameId: number | null;
-}
-
-type LegacyWalkieRuntimeSocket = BrowserVoiceSocket & {
-  emit: (event: "audio_stream", payload: LegacyWalkieAudioPayload) => void;
-};
-
-function emitLegacyWalkieAudio(
-  socket: BrowserVoiceSocket,
-  payload: LegacyWalkieAudioPayload,
-): void {
-  (socket as unknown as LegacyWalkieRuntimeSocket).emit(
-    "audio_stream",
-    payload,
-  );
-}
-
-function createWalkieProcessorUrl(frameSize: number): string {
-  const processorCode = `
-    class WalkieTalkieCaptureProcessor extends AudioWorkletProcessor {
-      constructor() {
-        super();
-        this.frameSize = ${frameSize};
-        this.buffer = new Float32Array(this.frameSize);
-        this.index = 0;
-      }
-
-      process(inputs) {
-        const channel = inputs[0] && inputs[0][0];
-        if (!channel) return true;
-        for (let index = 0; index < channel.length; index += 1) {
-          this.buffer[this.index] = channel[index];
-          this.index += 1;
-          if (this.index === this.frameSize) {
-            const frame = this.buffer;
-            this.port.postMessage(
-              { type: "audio-data", audioData: frame },
-              [frame.buffer],
-            );
-            this.buffer = new Float32Array(this.frameSize);
-            this.index = 0;
-          }
-        }
-        return true;
-      }
-    }
-
-    registerProcessor("${WALKIE_PROCESSOR_NAME}", WalkieTalkieCaptureProcessor);
-  `;
-  return URL.createObjectURL(
-    new Blob([processorCode], { type: "application/javascript" }),
-  );
-}
-
-async function releaseWalkieResources(
-  resources: WalkieResources,
-): Promise<void> {
-  if (resources.animationFrameId !== null) {
-    cancelAnimationFrame(resources.animationFrameId);
-    resources.animationFrameId = null;
-  }
-  resources.workletNode.port.onmessage = null;
-  resources.sourceNode.disconnect();
-  resources.analyserNode.disconnect();
-  resources.workletNode.disconnect();
-  resources.mediaStream.getTracks().forEach((track) => track.stop());
-  if (resources.audioContext.state !== "closed") {
-    await resources.audioContext.close().catch(() => undefined);
-  }
 }
 
 function browserDisabledReason(
@@ -178,10 +100,6 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
 }) => {
   const [ttsText, setTtsText] = useState("");
   const [isSendingTTS, setIsSendingTTS] = useState(false);
-  const [isWalkieActive, setIsWalkieActive] = useState(false);
-  const [isWalkieStarting, setIsWalkieStarting] = useState(false);
-  const [walkieAudioLevel, setWalkieAudioLevel] = useState(0);
-  const [walkieError, setWalkieError] = useState<string | null>(null);
   const [isVisible, setIsVisible] = useState(false);
   const [alerts, setAlerts] = useState<VoiceAlertItem[]>([]);
   const [draftConfig, setDraftConfig] = useState<TtsRuntimeConfig | null>(null);
@@ -190,10 +108,6 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
     null,
   );
 
-  const walkieResourcesRef = useRef<WalkieResources | null>(null);
-  const walkieGenerationRef = useRef(0);
-  const walkieStartPendingRef = useRef(false);
-  const mountedRef = useRef(true);
   const ttsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const configDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const draftConfigRef = useRef<TtsRuntimeConfig | null>(null);
@@ -213,6 +127,19 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
     targetEntityId: selectedEntityId,
     onLog,
   });
+  const walkieCapture = useWalkieCapture({
+    socket,
+    enabled: isConnected,
+    onLog,
+  });
+  const {
+    isActive: isWalkieActive,
+    isStarting: isWalkieStarting,
+    audioLevel: walkieAudioLevel,
+    error: walkieError,
+    start: startWalkieTalkie,
+    stop: stopWalkieTalkie,
+  } = walkieCapture;
 
   const selectedVoiceStatus =
     selectedEntityId == null
@@ -319,175 +246,6 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
     [clearSendTimer, onLog, onSendTts, ttsDisabledReason],
   );
 
-  const stopWalkieTalkie = useCallback(async (): Promise<void> => {
-    walkieGenerationRef.current += 1;
-    const resources = walkieResourcesRef.current;
-    walkieResourcesRef.current = null;
-    if (resources) await releaseWalkieResources(resources);
-    if (mountedRef.current) {
-      setIsWalkieActive(false);
-      setIsWalkieStarting(false);
-      setWalkieAudioLevel(0);
-    }
-  }, []);
-
-  const startWalkieTalkie = useCallback(async (): Promise<void> => {
-    if (!isConnected || !socket?.connected) {
-      onLog?.("Cannot start walkie-talkie - not connected", "error");
-      return;
-    }
-    if (walkieStartPendingRef.current || walkieResourcesRef.current) return;
-    const generation = walkieGenerationRef.current + 1;
-    walkieGenerationRef.current = generation;
-    walkieStartPendingRef.current = true;
-    setIsWalkieStarting(true);
-    setWalkieError(null);
-    let mediaStream: MediaStream | null = null;
-    let audioContext: AudioContext | null = null;
-    let sourceNode: MediaStreamAudioSourceNode | null = null;
-    let analyserNode: AnalyserNode | null = null;
-    let workletNode: AudioWorkletNode | null = null;
-    let resources: WalkieResources | null = null;
-    try {
-      if (!window.isSecureContext && window.location.hostname !== "localhost") {
-        throw new Error("Microphone requires HTTPS or localhost");
-      }
-      mediaStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-          sampleRate: 16_000,
-          channelCount: 1,
-        },
-      });
-      if (
-        !mountedRef.current ||
-        walkieGenerationRef.current !== generation ||
-        !socket.connected
-      ) {
-        mediaStream.getTracks().forEach((track) => track.stop());
-        return;
-      }
-      audioContext = new AudioContext({ sampleRate: 16_000 });
-      sourceNode = audioContext.createMediaStreamSource(mediaStream);
-      analyserNode = audioContext.createAnalyser();
-      analyserNode.fftSize = 256;
-      const frameSize = Math.max(1, Math.round(audioContext.sampleRate * 0.05));
-      const processorUrl = createWalkieProcessorUrl(frameSize);
-      try {
-        await audioContext.audioWorklet.addModule(processorUrl);
-      } finally {
-        URL.revokeObjectURL(processorUrl);
-      }
-      if (
-        !mountedRef.current ||
-        walkieGenerationRef.current !== generation ||
-        !socket.connected
-      ) {
-        sourceNode.disconnect();
-        analyserNode.disconnect();
-        mediaStream.getTracks().forEach((track) => track.stop());
-        await audioContext.close();
-        return;
-      }
-      workletNode = new AudioWorkletNode(audioContext, WALKIE_PROCESSOR_NAME, {
-        numberOfInputs: 1,
-        numberOfOutputs: 0,
-        channelCount: 1,
-      });
-      workletNode.port.onmessage = (event: MessageEvent<unknown>): void => {
-        if (
-          socket.connected &&
-          typeof event.data === "object" &&
-          event.data !== null &&
-          "type" in event.data &&
-          event.data.type === "audio-data" &&
-          "audioData" in event.data &&
-          event.data.audioData instanceof Float32Array
-        ) {
-          // Phase 01 freezes the future binary walkie contract in shared
-          // types/docs only. Runtime stays on the current legacy JSON transport
-          // until the backend cutover lands in a coordinated follow-up phase.
-          emitLegacyWalkieAudio(socket, {
-            audio_data: Array.from(event.data.audioData),
-          });
-        }
-      };
-      resources = {
-        audioContext,
-        mediaStream,
-        sourceNode,
-        analyserNode,
-        workletNode,
-        animationFrameId: null,
-      };
-      walkieResourcesRef.current = resources;
-      sourceNode.connect(analyserNode);
-      analyserNode.connect(workletNode);
-      await audioContext.resume();
-      if (
-        !mountedRef.current ||
-        walkieGenerationRef.current !== generation ||
-        walkieResourcesRef.current !== resources ||
-        !socket.connected
-      ) {
-        if (walkieResourcesRef.current === resources) {
-          walkieResourcesRef.current = null;
-          await releaseWalkieResources(resources);
-        }
-        return;
-      }
-      const activeResources = resources;
-      const levelData = new Uint8Array(analyserNode.frequencyBinCount);
-      const updateLevel = (): void => {
-        if (walkieResourcesRef.current !== activeResources) return;
-        analyserNode?.getByteFrequencyData(levelData);
-        const average =
-          levelData.reduce((sum, value) => sum + value, 0) /
-          Math.max(1, levelData.length);
-        setWalkieAudioLevel(average / 255);
-        activeResources.animationFrameId = requestAnimationFrame(updateLevel);
-      };
-      activeResources.animationFrameId = requestAnimationFrame(updateLevel);
-      setIsWalkieActive(true);
-      setIsWalkieStarting(false);
-      onLog?.("Walkie-talkie started", "success");
-    } catch (caught) {
-      const message =
-        caught instanceof Error
-          ? caught.message
-          : "Failed to start walkie-talkie";
-      if (resources && walkieResourcesRef.current === resources) {
-        walkieResourcesRef.current = null;
-        await releaseWalkieResources(resources);
-      } else if (!resources) {
-        workletNode?.disconnect();
-        analyserNode?.disconnect();
-        sourceNode?.disconnect();
-        mediaStream?.getTracks().forEach((track) => track.stop());
-        if (audioContext && audioContext.state !== "closed") {
-          await audioContext.close().catch(() => undefined);
-        }
-      }
-      if (mountedRef.current && walkieGenerationRef.current === generation) {
-        setWalkieError(message);
-        setIsWalkieActive(false);
-        setIsWalkieStarting(false);
-        onLog?.(message, "error");
-      }
-    } finally {
-      walkieStartPendingRef.current = false;
-      if (
-        mountedRef.current &&
-        walkieGenerationRef.current === generation &&
-        walkieResourcesRef.current === null
-      ) {
-        setIsWalkieStarting(false);
-      }
-    }
-  }, [isConnected, onLog, socket]);
-
   const toggleBrowserCapture = useCallback(async (): Promise<void> => {
     if (browserCapture.isCapturing) {
       await browserCapture.stop();
@@ -573,18 +331,11 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
   }, [isAuthenticated, isConnected, ttsConfigState]);
 
   useEffect(() => {
-    if (!isConnected) void stopWalkieTalkie();
-  }, [isConnected, stopWalkieTalkie]);
-
-  useEffect(() => {
-    mountedRef.current = true;
     return () => {
-      mountedRef.current = false;
       clearSendTimer();
       clearConfigDebounce();
-      void stopWalkieTalkie();
     };
-  }, [clearConfigDebounce, clearSendTimer, stopWalkieTalkie]);
+  }, [clearConfigDebounce, clearSendTimer]);
 
   useEffect(() => {
     if (lastTtsAck?.state === "rejected") {

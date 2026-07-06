@@ -80,13 +80,6 @@ export interface WalkieAudioFrameMetadata {
 
 export type WalkieAudioBinaryPayload = Float32Array | ArrayBuffer;
 
-// Temporary current-runtime compatibility payload until the backend walkie
-// binary cutover lands. Remove after `audio_stream(metadata, payload)` becomes
-// the live transport shape.
-export interface LegacyWalkieAudioPayload {
-  audio_data: number[];
-}
-
 export type AudioBinaryPayload =
   | ArrayBuffer
   | ArrayBufferView
@@ -142,7 +135,6 @@ export interface ClientToServerEvents {
   audio_control: (control: { command: string }) => void;
   tts_command: (command: TtsCommandInput) => void;
   tts_config_update: (update: TtsConfigUpdate) => void;
-  // Frozen target contract after the coordinated backend cutover.
   audio_stream: (
     metadata: WalkieAudioFrameMetadata,
     payload: WalkieAudioBinaryPayload,

@@ -10,7 +10,6 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type {
-  LegacyWalkieAudioPayload,
   SttStatus,
   TtsCommandResult,
   TtsConfigState,
@@ -508,7 +507,7 @@ describe("VoiceControls regressions", () => {
     );
   });
 
-  it("keeps the current runtime on legacy single-argument walkie payloads", async () => {
+  it("emits versioned walkie metadata with one binary attachment", async () => {
     const stopTrack = vi.fn();
     Object.defineProperty(navigator, "mediaDevices", {
       configurable: true,
@@ -550,20 +549,34 @@ describe("VoiceControls regressions", () => {
     );
 
     await act(async () => {
-      FakeWalkieWorkletNode.instances[0]?.port.onmessage?.({
-        data: {
-          type: "audio-data",
-          audioData: new Float32Array([0.25, -0.5]),
-        },
-      } as MessageEvent<unknown>);
+      for (const value of [0.25, -0.5]) {
+        FakeWalkieWorkletNode.instances[0]?.port.onmessage?.({
+          data: {
+            type: "audio-data",
+            audioData: new Float32Array(320).fill(value),
+          },
+        } as MessageEvent<unknown>);
+      }
     });
 
-    const walkieEmit = socket.emitted.find(
+    const walkieEmits = socket.emitted.filter(
       (entry) => entry.event === "audio_stream",
     );
-    expect(walkieEmit?.payload).toHaveLength(1);
-    expect(walkieEmit?.payload[0]).toEqual({
-      audio_data: [0.25, -0.5],
-    } satisfies LegacyWalkieAudioPayload);
+    const walkieEmit = walkieEmits[0];
+    expect(walkieEmits).toHaveLength(2);
+    expect(walkieEmit?.payload).toHaveLength(2);
+    expect(walkieEmit?.payload[0]).toMatchObject({
+      protocol_version: 1,
+      frame_id: 0,
+      sample_rate: 16_000,
+      channels: 1,
+      sample_count: 320,
+      format: "f32le",
+    });
+    expect(walkieEmit?.payload[1]).toBeInstanceOf(Float32Array);
+    expect(walkieEmits[1]?.payload[0]).toMatchObject({
+      stream_id: (walkieEmit?.payload[0] as { stream_id: string }).stream_id,
+      frame_id: 1,
+    });
   });
 });
