@@ -77,7 +77,6 @@ export type {
   AudioFrameEvent,
   BrowserAudioFrameMetadata,
   LegacyAudioFrameEvent,
-  LegacyWalkieAudioPayload,
   OriginAudioFrameEvent,
   WalkieAudioBinaryPayload,
   WalkieAudioFrameMetadata,
