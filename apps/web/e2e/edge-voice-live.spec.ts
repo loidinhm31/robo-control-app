@@ -39,6 +39,23 @@ const LONG_TTS_TEXT = [
   "The rover should remain in an active speaking state until the walkie path takes priority.",
 ].join(" ");
 
+function buildTimedTtsText(seconds: number): string {
+  const sentence =
+    "Rover audio acceptance check confirms ordered playback without truncation.";
+  const targetChars = Math.min(980, seconds * 16);
+  let text = sentence;
+  while (text.length < targetChars) {
+    text = `${text} ${sentence}`;
+  }
+  return text;
+}
+
+const TIMED_TTS_CASES = [10, 30, 60].map((seconds) => ({
+  seconds,
+  text: buildTimedTtsText(seconds),
+  readyTimeoutMs: Math.max(30_000, seconds * 2_500),
+}));
+
 async function voiceLocators(page: Page) {
   return {
     summary: page.getByTestId("voice-config-summary"),
@@ -69,6 +86,17 @@ async function openVoice(page: Page) {
   await expect(page.getByTestId("voice-config-applied-revision")).toHaveText("Applied 1/1", {
     timeout: 10_000,
   });
+}
+
+async function submitTtsAndWaitForReady(
+  ui: VoiceUi,
+  text: string,
+  readyTimeoutMs: number,
+): Promise<void> {
+  await ui.speakInput.fill(text);
+  await ui.speakButton.click();
+  await expect(ui.summary).toContainText("SPEAKING", { timeout: 15_000 });
+  await expect(ui.summary).toContainText("READY", { timeout: readyTimeoutMs });
 }
 
 async function setSlider(locator: Locator, value: string) {
@@ -184,19 +212,30 @@ test.describe("edge voice live @edge-voice-live", () => {
     await seedLiveAuth(page);
   });
 
+  test("completes 10s, 30s, and 60s equivalent live utterances in order", async ({ page }) => {
+    test.setTimeout(240_000);
+    await openVoice(page);
+    const ui = await voiceLocators(page);
+
+    await ensureVoiceConfig(page, ui, DEFAULT_CONFIG);
+    for (const testCase of TIMED_TTS_CASES) {
+      await submitTtsAndWaitForReady(ui, testCase.text, testCase.readyTimeoutMs);
+    }
+  });
+
   test("defaults, convergence, lifecycle, reconnect, and browser STT stay live", async ({ page }) => {
+    test.setTimeout(180_000);
     await openVoice(page);
     const ui = await voiceLocators(page);
 
     await ensureVoiceConfig(page, ui, DEFAULT_CONFIG);
     await ensureVoiceConfig(page, ui, ALT_CONFIG);
 
-    await ui.speakInput.fill(
+    await submitTtsAndWaitForReady(
+      ui,
       "Live browser suite short utterance. Confirm rover speech enters speaking and returns ready.",
+      30_000,
     );
-    await ui.speakButton.click();
-    await expect(ui.summary).toContainText("SPEAKING", { timeout: 15_000 });
-    await expect(ui.summary).toContainText("READY", { timeout: 30_000 });
 
     await ui.speakInput.fill(LONG_TTS_TEXT);
     await ui.speakButton.click();
