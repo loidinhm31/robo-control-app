@@ -188,9 +188,12 @@ export function useWalkieCapture({
   }, [enabled, socket?.connected, stop]);
 
   useEffect(
-    () => () => {
-      mountedRef.current = false;
-      void stop();
+    () => {
+      mountedRef.current = true;
+      return () => {
+        mountedRef.current = false;
+        void stop();
+      };
     },
     [stop],
   );

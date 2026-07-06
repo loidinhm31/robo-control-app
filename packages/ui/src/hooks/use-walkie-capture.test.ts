@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { createElement, StrictMode } from "react";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowserVoiceSocket } from "./use-browser-voice-capture";
@@ -228,5 +229,31 @@ describe("useWalkieCapture", () => {
     expect(metadata[1]).toMatchObject({ stream_id: "stream-b", frame_id: 0 });
     expect(mediaStream.track.stopCount).toBe(1);
     expect(FakeAudioContext.instances).toHaveLength(2);
+  });
+
+  it("starts successfully under StrictMode without leaving startup stuck", async () => {
+    const socket = new FakeSocket();
+    vi.stubGlobal("crypto", {
+      randomUUID: vi.fn<() => string>().mockReturnValue("strict-mode-stream"),
+    });
+
+    const { result } = renderHook(
+      () =>
+        useWalkieCapture({
+          socket: socket as unknown as BrowserVoiceSocket,
+          enabled: true,
+        }),
+      {
+        wrapper: ({ children }) => createElement(StrictMode, null, children),
+      },
+    );
+
+    await act(async () => {
+      expect(await result.current.start()).toBe(true);
+    });
+
+    expect(result.current.isStarting).toBe(false);
+    expect(result.current.isActive).toBe(true);
+    expect(mediaStream.track.stopCount).toBe(0);
   });
 });
