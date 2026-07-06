@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type {
+  LegacyWalkieAudioPayload,
   SpeechTranscription,
   SttStatus,
   TtsCommandAck,
@@ -10,7 +11,14 @@ import type {
   TtsRuntimeConfig,
   VoiceStatus,
 } from "@robo-fleet/shared/types";
-import { AlertCircle, ChevronDown, Headphones, Send, Shield, Volume2 } from "lucide-react";
+import {
+  AlertCircle,
+  ChevronDown,
+  Headphones,
+  Send,
+  Shield,
+  Volume2,
+} from "lucide-react";
 import {
   useBrowserVoiceCapture,
   type BrowserVoiceSocket,
@@ -58,6 +66,20 @@ interface WalkieResources {
   analyserNode: AnalyserNode;
   workletNode: AudioWorkletNode;
   animationFrameId: number | null;
+}
+
+type LegacyWalkieRuntimeSocket = BrowserVoiceSocket & {
+  emit: (event: "audio_stream", payload: LegacyWalkieAudioPayload) => void;
+};
+
+function emitLegacyWalkieAudio(
+  socket: BrowserVoiceSocket,
+  payload: LegacyWalkieAudioPayload,
+): void {
+  (socket as unknown as LegacyWalkieRuntimeSocket).emit(
+    "audio_stream",
+    payload,
+  );
 }
 
 function createWalkieProcessorUrl(frameSize: number): string {
@@ -133,8 +155,10 @@ function replaceAlert(
   alerts: readonly VoiceAlertItem[],
   nextAlert: VoiceAlertItem,
 ): VoiceAlertItem[] {
-  return [nextAlert, ...alerts.filter((alert) => alert.id !== nextAlert.id)]
-    .slice(0, 3);
+  return [
+    nextAlert,
+    ...alerts.filter((alert) => alert.id !== nextAlert.id),
+  ].slice(0, 3);
 }
 
 export const VoiceControls: React.FC<VoiceControlsProps> = ({
@@ -162,7 +186,9 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
   const [alerts, setAlerts] = useState<VoiceAlertItem[]>([]);
   const [draftConfig, setDraftConfig] = useState<TtsRuntimeConfig | null>(null);
   const [pendingRevision, setPendingRevision] = useState<number | null>(null);
-  const [pendingBaseRevision, setPendingBaseRevision] = useState<number | null>(null);
+  const [pendingBaseRevision, setPendingBaseRevision] = useState<number | null>(
+    null,
+  );
 
   const walkieResourcesRef = useRef<WalkieResources | null>(null);
   const walkieGenerationRef = useRef(0);
@@ -188,9 +214,12 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
     onLog,
   });
 
-  const selectedVoiceStatus = selectedEntityId == null
-    ? null
-    : voiceStatuses.find((status) => status.entity_id === selectedEntityId) ?? null;
+  const selectedVoiceStatus =
+    selectedEntityId == null
+      ? null
+      : (voiceStatuses.find(
+          (status) => status.entity_id === selectedEntityId,
+        ) ?? null);
 
   const ttsDisabledReason = !isConnected
     ? "Connect to the Orchestra server first."
@@ -200,14 +229,17 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
         ? "Live walkie-talkie has priority over local TTS."
         : null;
 
-  const pushAlert = useCallback((nextAlert: VoiceAlertItem | null): void => {
-    if (!nextAlert) return;
-    setAlerts((current) => replaceAlert(current, nextAlert));
-    onLog?.(
-      `${nextAlert.title}${nextAlert.entityId ? ` [${nextAlert.entityId}]` : ""}: ${nextAlert.message}`,
-      nextAlert.tone === "error" ? "error" : "warning",
-    );
-  }, [onLog]);
+  const pushAlert = useCallback(
+    (nextAlert: VoiceAlertItem | null): void => {
+      if (!nextAlert) return;
+      setAlerts((current) => replaceAlert(current, nextAlert));
+      onLog?.(
+        `${nextAlert.title}${nextAlert.entityId ? ` [${nextAlert.entityId}]` : ""}: ${nextAlert.message}`,
+        nextAlert.tone === "error" ? "error" : "warning",
+      );
+    },
+    [onLog],
+  );
 
   const clearSendTimer = useCallback((): void => {
     if (ttsTimerRef.current) {
@@ -223,43 +255,49 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
     }
   }, []);
 
-  const dispatchConfigUpdate = useCallback((config: TtsRuntimeConfig): void => {
-    const latestConfigState = ttsConfigStateRef.current;
-    if (!latestConfigState || !isConnected || !isAuthenticated) return;
-    const baseRevision = Math.max(
-      latestConfigState.desired_revision,
-      pendingRevisionRef.current ?? 0,
-    );
-    onUpdateTtsConfig({
-      base_revision: baseRevision,
-      config,
-    });
-    pendingBaseRevisionRef.current = baseRevision;
-    pendingRevisionRef.current = baseRevision + 1;
-    setPendingBaseRevision(baseRevision);
-    setPendingRevision(baseRevision + 1);
-  }, [isAuthenticated, isConnected, onUpdateTtsConfig]);
+  const dispatchConfigUpdate = useCallback(
+    (config: TtsRuntimeConfig): void => {
+      const latestConfigState = ttsConfigStateRef.current;
+      if (!latestConfigState || !isConnected || !isAuthenticated) return;
+      const baseRevision = Math.max(
+        latestConfigState.desired_revision,
+        pendingRevisionRef.current ?? 0,
+      );
+      onUpdateTtsConfig({
+        base_revision: baseRevision,
+        config,
+      });
+      pendingBaseRevisionRef.current = baseRevision;
+      pendingRevisionRef.current = baseRevision + 1;
+      setPendingBaseRevision(baseRevision);
+      setPendingRevision(baseRevision + 1);
+    },
+    [isAuthenticated, isConnected, onUpdateTtsConfig],
+  );
 
-  const updateDraftConfig = useCallback((
-    transform: (current: TtsRuntimeConfig) => TtsRuntimeConfig,
-    mode: "immediate" | "debounced",
-  ): void => {
-    const current = draftConfigRef.current ?? ttsConfigState?.desired_config;
-    if (!current) return;
-    const next = transform(cloneTtsConfig(current));
-    draftConfigRef.current = next;
-    setDraftConfig(next);
-    if (mode === "immediate") {
+  const updateDraftConfig = useCallback(
+    (
+      transform: (current: TtsRuntimeConfig) => TtsRuntimeConfig,
+      mode: "immediate" | "debounced",
+    ): void => {
+      const current = draftConfigRef.current ?? ttsConfigState?.desired_config;
+      if (!current) return;
+      const next = transform(cloneTtsConfig(current));
+      draftConfigRef.current = next;
+      setDraftConfig(next);
+      if (mode === "immediate") {
+        clearConfigDebounce();
+        dispatchConfigUpdate(next);
+        return;
+      }
       clearConfigDebounce();
-      dispatchConfigUpdate(next);
-      return;
-    }
-    clearConfigDebounce();
-    configDebounceRef.current = window.setTimeout(() => {
-      configDebounceRef.current = null;
-      dispatchConfigUpdate(next);
-    }, TTS_CONFIG_DEBOUNCE_MS);
-  }, [clearConfigDebounce, dispatchConfigUpdate, ttsConfigState]);
+      configDebounceRef.current = window.setTimeout(() => {
+        configDebounceRef.current = null;
+        dispatchConfigUpdate(next);
+      }, TTS_CONFIG_DEBOUNCE_MS);
+    },
+    [clearConfigDebounce, dispatchConfigUpdate, ttsConfigState],
+  );
 
   const sendTTS = useCallback(
     (text: string): void => {
@@ -331,7 +369,6 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
         mediaStream.getTracks().forEach((track) => track.stop());
         return;
       }
-
       audioContext = new AudioContext({ sampleRate: 16_000 });
       sourceNode = audioContext.createMediaStreamSource(mediaStream);
       analyserNode = audioContext.createAnalyser();
@@ -369,7 +406,10 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
           "audioData" in event.data &&
           event.data.audioData instanceof Float32Array
         ) {
-          socket.emit("audio_stream", {
+          // Phase 01 freezes the future binary walkie contract in shared
+          // types/docs only. Runtime stays on the current legacy JSON transport
+          // until the backend cutover lands in a coordinated follow-up phase.
+          emitLegacyWalkieAudio(socket, {
             audio_data: Array.from(event.data.audioData),
           });
         }
@@ -403,7 +443,8 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
       const updateLevel = (): void => {
         if (walkieResourcesRef.current !== activeResources) return;
         analyserNode?.getByteFrequencyData(levelData);
-        const average = levelData.reduce((sum, value) => sum + value, 0) /
+        const average =
+          levelData.reduce((sum, value) => sum + value, 0) /
           Math.max(1, levelData.length);
         setWalkieAudioLevel(average / 255);
         activeResources.animationFrameId = requestAnimationFrame(updateLevel);
@@ -413,9 +454,10 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
       setIsWalkieStarting(false);
       onLog?.("Walkie-talkie started", "success");
     } catch (caught) {
-      const message = caught instanceof Error
-        ? caught.message
-        : "Failed to start walkie-talkie";
+      const message =
+        caught instanceof Error
+          ? caught.message
+          : "Failed to start walkie-talkie";
       if (resources && walkieResourcesRef.current === resources) {
         walkieResourcesRef.current = null;
         await releaseWalkieResources(resources);
@@ -453,12 +495,7 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
     }
     if (isWalkieActive || isWalkieStarting) await stopWalkieTalkie();
     await browserCapture.start();
-  }, [
-    browserCapture,
-    isWalkieActive,
-    isWalkieStarting,
-    stopWalkieTalkie,
-  ]);
+  }, [browserCapture, isWalkieActive, isWalkieStarting, stopWalkieTalkie]);
 
   const toggleWalkieTalkie = useCallback(async (): Promise<void> => {
     if (isWalkieActive) {
@@ -506,15 +543,15 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
 
     const authoritativeConfig = cloneTtsConfig(ttsConfigState.desired_config);
     const hasDebouncedLocalDraft = configDebounceRef.current !== null;
-    const pendingResolved = pendingRevisionRef.current !== null && (
-      ttsConfigState.desired_revision >= pendingRevisionRef.current
-        || ttsConfigState.desired_revision === pendingBaseRevisionRef.current
-    );
+    const pendingResolved =
+      pendingRevisionRef.current !== null &&
+      (ttsConfigState.desired_revision >= pendingRevisionRef.current ||
+        ttsConfigState.desired_revision === pendingBaseRevisionRef.current);
 
     if (
-      draftConfigRef.current === null
-      || pendingResolved
-      || (!hasDebouncedLocalDraft && pendingRevisionRef.current === null)
+      draftConfigRef.current === null ||
+      pendingResolved ||
+      (!hasDebouncedLocalDraft && pendingRevisionRef.current === null)
     ) {
       setDraftConfig(authoritativeConfig);
       draftConfigRef.current = authoritativeConfig;
@@ -527,10 +564,7 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
       setPendingBaseRevision(null);
       clearConfigDebounce();
     }
-  }, [
-    clearConfigDebounce,
-    ttsConfigState,
-  ]);
+  }, [clearConfigDebounce, ttsConfigState]);
 
   useEffect(() => {
     if (!isConnected || !isAuthenticated || ttsConfigState === null) {
@@ -574,7 +608,9 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
       data-testid="voice-panel-toggle"
     >
       <Volume2 className="h-3.5 w-3.5 text-orange-400" />
-      <span className="text-[10px] font-bold uppercase tracking-wide text-white">Voice</span>
+      <span className="text-[10px] font-bold uppercase tracking-wide text-white">
+        Voice
+      </span>
       <ChevronDown className="h-3 w-3 text-slate-400 group-hover:text-slate-300" />
     </button>
   );
@@ -594,7 +630,9 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
         {!isConnected && (
           <div className="flex items-center gap-2 rounded-lg border border-yellow-500/30 bg-yellow-500/10 p-2">
             <AlertCircle className="h-4 w-4 text-yellow-400" />
-            <span className="text-xs text-yellow-400">Not connected to server</span>
+            <span className="text-xs text-yellow-400">
+              Not connected to server
+            </span>
           </div>
         )}
 
@@ -621,19 +659,34 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
           selectedStatus={selectedVoiceStatus}
           disabled={!isConnected || !isAuthenticated || ttsConfigState === null}
           onLanguageChange={(language: TtsLanguage) => {
-            updateDraftConfig((current) => ({ ...current, language }), "immediate");
+            updateDraftConfig(
+              (current) => ({ ...current, language }),
+              "immediate",
+            );
           }}
           onSpeakerChange={(speakerId: number) => {
-            updateDraftConfig((current) => ({ ...current, speaker_id: speakerId }), "immediate");
+            updateDraftConfig(
+              (current) => ({ ...current, speaker_id: speakerId }),
+              "immediate",
+            );
           }}
           onQualityChange={(numSteps: number) => {
-            updateDraftConfig((current) => ({ ...current, num_steps: numSteps }), "immediate");
+            updateDraftConfig(
+              (current) => ({ ...current, num_steps: numSteps }),
+              "immediate",
+            );
           }}
           onSpeedChange={(speed: number) => {
-            updateDraftConfig((current) => ({ ...current, speed }), "debounced");
+            updateDraftConfig(
+              (current) => ({ ...current, speed }),
+              "debounced",
+            );
           }}
           onVolumeChange={(volume: number) => {
-            updateDraftConfig((current) => ({ ...current, volume }), "debounced");
+            updateDraftConfig(
+              (current) => ({ ...current, volume }),
+              "debounced",
+            );
           }}
         />
 
@@ -641,7 +694,9 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Volume2 className="h-4 w-4 text-orange-400" />
-              <h3 className="text-sm font-semibold text-white">Speak Message</h3>
+              <h3 className="text-sm font-semibold text-white">
+                Speak Message
+              </h3>
             </div>
             <div data-testid="tts-status-badge">
               <StatusBadge
@@ -693,7 +748,9 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Headphones className="h-4 w-4 text-cyan-400" />
-              <span className="text-sm font-semibold text-white">Walkie-Talkie</span>
+              <span className="text-sm font-semibold text-white">
+                Walkie-Talkie
+              </span>
             </div>
             <StatusBadge
               variant={isWalkieActive ? "online" : "offline"}
@@ -702,7 +759,8 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
             />
           </div>
           <p className="text-xs text-white/60">
-            Live mic stream. Preempts browser capture and local TTS while active.
+            Live mic stream. Preempts browser capture and local TTS while
+            active.
           </p>
           <button
             type="button"

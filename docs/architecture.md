@@ -150,9 +150,9 @@ flowchart TB
 
 Two coexisting approaches:
 
-| Pattern | Where Used | Approach | Status |
-|---------|-----------|----------|--------|
-| **A — Direct socket** | `RoboRoverControl`, `CameraViewer` | `useRef<Socket>()`, direct `io()` call | Active, production |
+| Pattern                     | Where Used                                          | Approach                                  | Status                |
+| --------------------------- | --------------------------------------------------- | ----------------------------------------- | --------------------- |
+| **A — Direct socket**       | `RoboRoverControl`, `CameraViewer`                  | `useRef<Socket>()`, direct `io()` call    | Active, production    |
 | **B — Service abstraction** | `AppShell`, hooks (`useConnection`, `useTelemetry`) | DI via `ServiceFactory`, callback pub/sub | Available, extensible |
 
 ### Pattern A — Direct Socket (Primary)
@@ -249,15 +249,15 @@ flowchart TB
 
 7 interfaces in `packages/ui/src/adapters/factory/interfaces/`:
 
-| Interface | Purpose | Key Methods |
-|-----------|---------|-------------|
-| `ISocketService` | WebSocket lifecycle + event pub/sub | `connect`, `disconnect`, `emit`, `on`, `onStatusChange` |
-| `IRoverCommandService` | Movement/arm control | `sendRoverCommand`, `sendArmCommand`, `emergencyStop`, `sendHome` |
-| `ITrackingService` | Autonomous object tracking | `enableTracking`, `selectTarget`, `clearTarget` |
-| `IFleetService` | Multi-rover selection | `selectRover`, `onFleetStatus` |
-| `ITelemetryService` | All telemetry subscriptions | `onRoverTelemetry`, `onArmTelemetry`, `onServoTelemetry`, `onPerformanceMetrics` |
-| `IMediaService` | Video/audio streams + detections | `startCamera`, `onVideoFrame`, `onDetections`, `onTrackedDetections` |
-| `IVoiceService` | Text-to-speech + audio streaming | `sendTTS`, `streamAudio` |
+| Interface              | Purpose                             | Key Methods                                                                      |
+| ---------------------- | ----------------------------------- | -------------------------------------------------------------------------------- |
+| `ISocketService`       | WebSocket lifecycle + event pub/sub | `connect`, `disconnect`, `emit`, `on`, `onStatusChange`                          |
+| `IRoverCommandService` | Movement/arm control                | `sendRoverCommand`, `sendArmCommand`, `emergencyStop`, `sendHome`                |
+| `ITrackingService`     | Autonomous object tracking          | `enableTracking`, `selectTarget`, `clearTarget`                                  |
+| `IFleetService`        | Multi-rover selection               | `selectRover`, `onFleetStatus`                                                   |
+| `ITelemetryService`    | All telemetry subscriptions         | `onRoverTelemetry`, `onArmTelemetry`, `onServoTelemetry`, `onPerformanceMetrics` |
+| `IMediaService`        | Video/audio streams + detections    | `startCamera`, `onVideoFrame`, `onDetections`, `onTrackedDetections`             |
+| `IVoiceService`        | Text-to-speech + audio streaming    | `sendTTS`, `streamAudio`                                                         |
 
 All subscriptions return unsubscribe functions (`() => void`).
 
@@ -341,20 +341,45 @@ flowchart LR
 
 ### Client → Server
 
-| Event | Payload | Source |
-|-------|---------|--------|
-| `rover_command` | `WebRoverCommand` (velocity or wheel positions) | Joystick input |
-| `arm_command` | `WebArmCommand` (joint positions / home / stop) | JointControlPanel |
-| `tracking_command` | enable / disable / select_target | CameraViewer click |
-| `fleet_select` | `FleetSelectCommand` (entity_id) | FleetSelector |
-| `audio_control` | `{ command: "start" \| "stop" }` | VoiceControls |
-| `tts_command` | `{ text: string }` | VoiceControls |
-| `audio_stream` | Raw audio chunks | Microphone capture |
-| `voice_command_control` | browser voice stream lifecycle (`start` / `stop`) | Voice Commands |
-| `voice_command_audio` | browser microphone Float32 frames with stream metadata | Voice Commands |
-| `stream_control` | `{ command: "start" \| "stop", video_enabled, target_fps }` | CameraViewer demand control |
+| Event                   | Payload                                                                         | Source                       |
+| ----------------------- | ------------------------------------------------------------------------------- | ---------------------------- |
+| `rover_command`         | `WebRoverCommand` (velocity or wheel positions)                                 | Joystick input               |
+| `arm_command`           | `WebArmCommand` (joint positions / home / stop)                                 | JointControlPanel            |
+| `tracking_command`      | enable / disable / select_target                                                | CameraViewer click           |
+| `fleet_select`          | `FleetSelectCommand` (entity_id)                                                | FleetSelector                |
+| `audio_control`         | `{ command: "start" \| "stop" }`                                                | VoiceControls                |
+| `tts_command`           | `{ text: string }`                                                              | VoiceControls                |
+| `audio_stream`          | Frozen target: `WalkieAudioFrameMetadata` + exactly one F32LE binary attachment | VoiceControls walkie capture |
+| `voice_command_control` | browser voice stream lifecycle (`start` / `stop`)                               | Voice Commands               |
+| `voice_command_audio`   | browser microphone Float32 frames with stream metadata                          | Voice Commands               |
+| `stream_control`        | `{ command: "start" \| "stop", video_enabled, target_fps }`                     | CameraViewer demand control  |
 
 `video_frame` is delivered as a Socket.IO binary event: the first callback argument is frame metadata (`timestamp`, `capture_timestamp_ms`, `frame_id`, dimensions, `codec`) and the second argument is the JPEG bytes as `ArrayBuffer | Uint8Array`. The browser does not handle legacy JSON byte arrays.
+
+`audio_stream` frozen target contract after coordinated cutover is also a
+Socket.IO binary event. The first callback argument is
+walkie metadata:
+
+```text
+{
+  protocol_version: 1,
+  stream_id: UUID,
+  frame_id: non-negative safe integer,
+  capture_timestamp_ms: non-negative safe integer,
+  sample_rate: 8000..192000,
+  channels: 1,
+  sample_count: scalar mono samples,
+  format: "f32le"
+}
+```
+
+The second callback argument is exactly one `Float32Array` or `ArrayBuffer`
+attachment of `sample_count * 4` bytes. After cutover, browser walkie capture
+owns 20 ms mono frame pacing at the actual `AudioContext.sampleRate`. Legacy
+`{ audio_data }` JSON payloads are not part of the frozen target contract after
+coordinated deployment. Phase 01 freezes the future wire shape only; the
+current runtime path stays on legacy JSON walkie payloads until the backend
+cutover lands in a coordinated phase.
 
 ### STT Source Split
 
@@ -389,10 +414,24 @@ sequenceDiagram
     Hook->>Hook: flush partial frame, teardown media/worklet/context
 ```
 
-- `use-browser-voice-capture` owns microphone permission, `AudioContext`, `AudioWorkletNode`, analyser, frame batching, and exact-once stop behavior.
-- Browser audio is emitted as roughly 50 ms `Float32` frames using the actual `AudioContext.sampleRate`.
+- `use-browser-voice-capture` owns microphone permission, `AudioContext`,
+  `AudioWorkletNode`, analyser, frame batching, and exact-once stop behavior.
+- Current runtime emits roughly 50 ms legacy JSON `Float32` frames at 16 kHz.
+  Frozen target after cutover is 20 ms binary frames at the actual
+  `AudioContext.sampleRate`.
 - Teardown runs on explicit stop, mode switch, unmount, disconnect, auth failure, and startup errors.
 - Walkie-talkie and manual TTS stay on their existing paths and must release resources before browser capture can reactivate.
+
+### Walkie Capture Contract
+
+- Frozen target: `VoiceControls` walkie mode emits 20 ms mono `f32le` frames on
+  `audio_stream`.
+- Current runtime path remains legacy single-argument JSON
+  `{ audio_data: number[] }` until coordinated cutover.
+- The UI never sends authoritative rover routing fields with walkie frames.
+- Web ingress budget is 40 ms. Rover walkie playback queue budget is 80 ms.
+- Rover TTS playback budget is 1,000 ms with a 60 ms full-buffer stall failure.
+- Playback and suppression telemetry is published every 5,000 ms.
 
 ## Type System
 
@@ -463,14 +502,14 @@ classDiagram
 
 ### Constants
 
-| Constant | Purpose |
-|----------|---------|
-| `JOINT_LIMITS` | Min/max radians for 6-DOF arm joints |
-| `DEFAULT_CLASS_COLORS` | Detection class → color map |
-| `createHomePosition()` | Zero-position arm command |
-| `validateJointPositions()` | Clamp values to limits |
-| `getClassColor()` | Lookup color for detection class |
-| `createFleetSelectCommand()` | Build fleet select payload |
+| Constant                     | Purpose                              |
+| ---------------------------- | ------------------------------------ |
+| `JOINT_LIMITS`               | Min/max radians for 6-DOF arm joints |
+| `DEFAULT_CLASS_COLORS`       | Detection class → color map          |
+| `createHomePosition()`       | Zero-position arm command            |
+| `validateJointPositions()`   | Clamp values to limits               |
+| `getClassColor()`            | Lookup color for detection class     |
+| `createFleetSelectCommand()` | Build fleet select payload           |
 
 ## Key Features
 
@@ -551,6 +590,7 @@ flowchart TB
 ```
 
 Key state:
+
 - `connection: ConnectionState` — isConnected, clientId, commandsSent/Received
 - `roverTelemetry: RoverTelemetry | null` — position, velocity, orientation
 - `armTelemetry: ArmTelemetry | null` — end-effector, joint angles
@@ -568,13 +608,13 @@ Key state:
 
 **Tailwind CSS v4** with `@tailwindcss/vite` plugin. Terminal/IDE dark theme with syntax-highlighting colors.
 
-| Token | Value | Purpose |
-|-------|-------|---------|
-| `--color-background` | `#0F172A` | Deep slate page bg |
-| `--color-foreground` | `#F1F5F9` | Light text |
-| `--color-card` | `#1E293B` | Dark panel bg |
-| `--color-primary` | `#3B82F6` | VS Code blue |
-| `--color-syntax-*` | 8 colors | IDE-style code highlighting |
+| Token                | Value     | Purpose                     |
+| -------------------- | --------- | --------------------------- |
+| `--color-background` | `#0F172A` | Deep slate page bg          |
+| `--color-foreground` | `#F1F5F9` | Light text                  |
+| `--color-card`       | `#1E293B` | Dark panel bg               |
+| `--color-primary`    | `#3B82F6` | VS Code blue                |
+| `--color-syntax-*`   | 8 colors  | IDE-style code highlighting |
 
 Custom CSS classes: `.glass-card`, `.glass-card-blur`, `.gradient-bg`, `.scanline-effect`, `.btn-primary/secondary/success/warning/destructive/info`, `.glass-slider`, `.glass-input`, `.status-glow-*`.
 
@@ -611,11 +651,11 @@ flowchart LR
 
 ### Environment Variables
 
-| Variable | Default | Purpose |
-|----------|---------|---------|
-| `VITE_SOCKET_IO_URL` | `http://localhost:3030` | Socket.IO server URL |
-| `VITE_AUTH_USERNAME` | `""` | Socket.IO auth username |
-| `VITE_AUTH_PASSWORD` | `""` | Socket.IO auth password |
+| Variable             | Default                 | Purpose                 |
+| -------------------- | ----------------------- | ----------------------- |
+| `VITE_SOCKET_IO_URL` | `http://localhost:3030` | Socket.IO server URL    |
+| `VITE_AUTH_USERNAME` | `""`                    | Socket.IO auth username |
+| `VITE_AUTH_PASSWORD` | `""`                    | Socket.IO auth password |
 
 ### Tauri Backend
 

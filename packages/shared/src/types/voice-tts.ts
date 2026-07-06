@@ -57,7 +57,11 @@ export interface TtsCommandAck {
   detail?: string;
 }
 
-export type TtsResultState = "completed" | "rejected" | "interrupted" | "failed";
+export type TtsResultState =
+  | "completed"
+  | "rejected"
+  | "interrupted"
+  | "failed";
 
 export interface TtsCommandResult {
   command_id: string;
@@ -68,7 +72,12 @@ export interface TtsCommandResult {
   detail?: string;
 }
 
-export type VoiceState = "loading" | "ready" | "speaking" | "error" | "unavailable";
+export type VoiceState =
+  | "loading"
+  | "ready"
+  | "speaking"
+  | "error"
+  | "unavailable";
 
 export interface VoiceStatus {
   entity_id: string;
@@ -95,6 +104,8 @@ export type PlaybackStateKind = "idle" | "active" | "unavailable";
 
 export interface PlaybackState {
   entity_id: string;
+  producer_instance_id: string;
+  sequence_id: number;
   state: PlaybackStateKind;
   source?: PlaybackSource;
   command_id?: string;
@@ -173,10 +184,30 @@ function verifyTtsContracts(): void {
 
   const playback = {
     entity_id: "rover-kiwi",
+    producer_instance_id: "550e8400-e29b-41d4-a716-446655440001",
+    sequence_id: 7,
     state: "active",
     source: "tts",
     command_id: command.command_id,
     timestamp: command.timestamp,
+  } satisfies PlaybackState;
+
+  const idlePlayback = {
+    entity_id: "rover-kiwi",
+    producer_instance_id: "550e8400-e29b-41d4-a716-446655440001",
+    sequence_id: 8,
+    state: "idle",
+    timestamp: command.timestamp,
+  } satisfies PlaybackState;
+
+  const unavailablePlayback = {
+    entity_id: "rover-kiwi",
+    producer_instance_id: "550e8400-e29b-41d4-a716-446655440001",
+    sequence_id: 9,
+    state: "unavailable",
+    timestamp: command.timestamp,
+    reason_code: "playback_unavailable",
+    detail: "audio output unavailable",
   } satisfies PlaybackState;
 
   void [
@@ -190,6 +221,8 @@ function verifyTtsContracts(): void {
     ready,
     configState,
     playback,
+    idlePlayback,
+    unavailablePlayback,
   ];
 }
 

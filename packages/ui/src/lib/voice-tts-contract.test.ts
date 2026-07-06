@@ -105,6 +105,8 @@ describe("edge voice Rust/TypeScript wire parity", () => {
     } satisfies TtsConfigState;
     const playback = {
       entity_id: "rover-kiwi",
+      producer_instance_id: "550e8400-e29b-41d4-a716-446655440001",
+      sequence_id: 7,
       state: "active",
       source: "tts",
       command_id: commandId,
@@ -118,11 +120,11 @@ describe("edge voice Rust/TypeScript wire parity", () => {
       '{"desired_revision":0,"desired_config":{"language":"en","speaker_id":5,"speed":1,"num_steps":8,"volume":0.8},"applied_rovers":1,"active_rovers":1,"rovers":[{"entity_id":"rover-kiwi","state":"ready","applied_revision":0,"applied_config":{"language":"en","speaker_id":5,"speed":1,"num_steps":8,"volume":0.8},"timestamp":1720000000000}],"timestamp":1720000000000}',
     );
     expect(JSON.stringify(playback)).toBe(
-      '{"entity_id":"rover-kiwi","state":"active","source":"tts","command_id":"550e8400-e29b-41d4-a716-446655440000","timestamp":1720000000000}',
+      '{"entity_id":"rover-kiwi","producer_instance_id":"550e8400-e29b-41d4-a716-446655440001","sequence_id":7,"state":"active","source":"tts","command_id":"550e8400-e29b-41d4-a716-446655440000","timestamp":1720000000000}',
     );
   });
 
-  it("serializes speaking and walkie-preemption variants exactly", () => {
+  it("serializes speaking and all playback lifecycle variants exactly", () => {
     const speaking = {
       entity_id: "rover-kiwi",
       state: "speaking",
@@ -133,6 +135,8 @@ describe("edge voice Rust/TypeScript wire parity", () => {
     } satisfies VoiceStatus;
     const walkiePreemption = {
       entity_id: "rover-kiwi",
+      producer_instance_id: "550e8400-e29b-41d4-a716-446655440001",
+      sequence_id: 8,
       state: "active",
       source: "walkie",
       command_id: commandId,
@@ -140,12 +144,34 @@ describe("edge voice Rust/TypeScript wire parity", () => {
       reason_code: "interrupted_by_walkie",
       detail: "live walkie started",
     } satisfies PlaybackState;
+    const idlePlayback = {
+      entity_id: "rover-kiwi",
+      producer_instance_id: "550e8400-e29b-41d4-a716-446655440001",
+      sequence_id: 9,
+      state: "idle",
+      timestamp,
+    } satisfies PlaybackState;
+    const unavailablePlayback = {
+      entity_id: "rover-kiwi",
+      producer_instance_id: "550e8400-e29b-41d4-a716-446655440001",
+      sequence_id: 10,
+      state: "unavailable",
+      timestamp,
+      reason_code: "playback_unavailable",
+      detail: "audio output unavailable",
+    } satisfies PlaybackState;
 
     expect(JSON.stringify(speaking)).toBe(
       '{"entity_id":"rover-kiwi","state":"speaking","applied_revision":0,"applied_config":{"language":"en","speaker_id":5,"speed":1,"num_steps":8,"volume":0.8},"active_command_id":"550e8400-e29b-41d4-a716-446655440000","timestamp":1720000000000}',
     );
     expect(JSON.stringify(walkiePreemption)).toBe(
-      '{"entity_id":"rover-kiwi","state":"active","source":"walkie","command_id":"550e8400-e29b-41d4-a716-446655440000","timestamp":1720000000000,"reason_code":"interrupted_by_walkie","detail":"live walkie started"}',
+      '{"entity_id":"rover-kiwi","producer_instance_id":"550e8400-e29b-41d4-a716-446655440001","sequence_id":8,"state":"active","source":"walkie","command_id":"550e8400-e29b-41d4-a716-446655440000","timestamp":1720000000000,"reason_code":"interrupted_by_walkie","detail":"live walkie started"}',
+    );
+    expect(JSON.stringify(idlePlayback)).toBe(
+      '{"entity_id":"rover-kiwi","producer_instance_id":"550e8400-e29b-41d4-a716-446655440001","sequence_id":9,"state":"idle","timestamp":1720000000000}',
+    );
+    expect(JSON.stringify(unavailablePlayback)).toBe(
+      '{"entity_id":"rover-kiwi","producer_instance_id":"550e8400-e29b-41d4-a716-446655440001","sequence_id":10,"state":"unavailable","timestamp":1720000000000,"reason_code":"playback_unavailable","detail":"audio output unavailable"}',
     );
   });
 });
