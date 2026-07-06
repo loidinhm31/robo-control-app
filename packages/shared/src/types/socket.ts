@@ -12,7 +12,11 @@ export interface AuthErrorEvent {
 
 import type { VideoFrame } from "./telemetry";
 import type { DetectionFrame, TrackingTelemetry } from "./tracking";
-import type { WebArmCommand, WebRoverCommand, WebTrackingCommand } from "./commands";
+import type {
+  WebArmCommand,
+  WebRoverCommand,
+  WebTrackingCommand,
+} from "./commands";
 import type {
   SpeechTranscription,
   SttStatus,
@@ -26,7 +30,11 @@ import type {
   VoiceStatus,
 } from "./voice";
 import type { SystemMetrics } from "./performance";
-import type { FleetStatus, FleetSelectCommand, ActiveRoversStatus } from "./fleet";
+import type {
+  FleetStatus,
+  FleetSelectCommand,
+  ActiveRoversStatus,
+} from "./fleet";
 
 export interface LegacyAudioFrameEvent {
   timestamp: number;
@@ -59,6 +67,26 @@ export interface BrowserAudioFrameMetadata {
   data?: never;
 }
 
+export interface WalkieAudioFrameMetadata {
+  protocol_version: 1;
+  stream_id: string;
+  frame_id: number;
+  capture_timestamp_ms: number;
+  sample_rate: number;
+  channels: 1;
+  sample_count: number;
+  format: "f32le";
+}
+
+export type WalkieAudioBinaryPayload = Float32Array | ArrayBuffer;
+
+// Temporary current-runtime compatibility payload until the backend walkie
+// binary cutover lands. Remove after `audio_stream(metadata, payload)` becomes
+// the live transport shape.
+export interface LegacyWalkieAudioPayload {
+  audio_data: number[];
+}
+
 export type AudioBinaryPayload =
   | ArrayBuffer
   | ArrayBufferView
@@ -76,8 +104,14 @@ export interface ServerToClientEvents {
   auth_token: (token: string) => void;
   auth_error: (event: AuthErrorEvent) => void;
   command_ack: () => void;
-  video_frame: (frame: Omit<VideoFrame, "data">, data: ArrayBuffer | Uint8Array) => void;
-  audio_frame: (frame: AudioFrameEvent, binaryData?: AudioBinaryPayload) => void;
+  video_frame: (
+    frame: Omit<VideoFrame, "data">,
+    data: ArrayBuffer | Uint8Array,
+  ) => void;
+  audio_frame: (
+    frame: AudioFrameEvent,
+    binaryData?: AudioBinaryPayload,
+  ) => void;
   detections: (frame: DetectionFrame) => void;
   tracked_detections: (frame: DetectionFrame) => void;
   tracking_telemetry: (telemetry: TrackingTelemetry) => void;
@@ -100,13 +134,42 @@ export interface ClientToServerEvents {
   rover_command: (command: WebRoverCommand) => void;
   tracking_command: (command: WebTrackingCommand) => void;
   camera_control: (control: { command: string }) => void;
-  stream_control: (control: { command: "start" | "stop"; video_enabled: boolean; target_fps?: number }) => void;
+  stream_control: (control: {
+    command: "start" | "stop";
+    video_enabled: boolean;
+    target_fps?: number;
+  }) => void;
   audio_control: (control: { command: string }) => void;
   tts_command: (command: TtsCommandInput) => void;
   tts_config_update: (update: TtsConfigUpdate) => void;
-  audio_stream: (data: { audio_data: number[] }) => void;
+  // Frozen target contract after the coordinated backend cutover.
+  audio_stream: (
+    metadata: WalkieAudioFrameMetadata,
+    payload: WalkieAudioBinaryPayload,
+  ) => void;
   voice_command_control: (control: VoiceCommandControl) => void;
   voice_command_audio: (frame: VoiceCommandAudioFrame) => void;
   performance_control: (control: { enabled: boolean }) => void;
   fleet_select: (command: FleetSelectCommand) => void;
 }
+
+function verifySocketContracts(): void {
+  const walkieMetadata = {
+    protocol_version: 1,
+    stream_id: "550e8400-e29b-41d4-a716-446655440000",
+    frame_id: 0,
+    capture_timestamp_ms: 1720000000000,
+    sample_rate: 48_000,
+    channels: 1,
+    sample_count: 960,
+    format: "f32le",
+  } satisfies WalkieAudioFrameMetadata;
+
+  const walkiePayload = new Float32Array(
+    960,
+  ) satisfies WalkieAudioBinaryPayload;
+
+  void [walkieMetadata, walkiePayload];
+}
+
+void verifySocketContracts;

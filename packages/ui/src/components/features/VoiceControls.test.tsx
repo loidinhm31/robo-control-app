@@ -10,6 +10,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type {
+  LegacyWalkieAudioPayload,
   SttStatus,
   TtsCommandResult,
   TtsConfigState,
@@ -40,9 +41,9 @@ import { VoiceControls } from "./VoiceControls";
 
 class FakeSocket {
   connected = true;
-  readonly emitted: Array<{ event: string; payload: unknown }> = [];
+  readonly emitted: Array<{ event: string; payload: unknown[] }> = [];
 
-  emit(event: string, payload: unknown): this {
+  emit(event: string, ...payload: unknown[]): this {
     this.emitted.push({ event, payload });
     return this;
   }
@@ -51,13 +52,21 @@ class FakeSocket {
 class FakeAudioNode {
   disconnectCount = 0;
   connect(): void {}
-  disconnect(): void { this.disconnectCount += 1; }
+  disconnect(): void {
+    this.disconnectCount += 1;
+  }
 }
 
 class FakeWalkieWorkletNode extends FakeAudioNode {
+  static instances: FakeWalkieWorkletNode[] = [];
   readonly port = {
     onmessage: null as ((event: MessageEvent<unknown>) => void) | null,
   };
+
+  constructor() {
+    super();
+    FakeWalkieWorkletNode.instances.push(this);
+  }
 }
 
 class FakeWalkieAudioContext {
@@ -75,7 +84,9 @@ class FakeWalkieAudioContext {
   resumeCount = 0;
   closeCount = 0;
 
-  constructor() { FakeWalkieAudioContext.instances.push(this); }
+  constructor() {
+    FakeWalkieAudioContext.instances.push(this);
+  }
   createMediaStreamSource(): MediaStreamAudioSourceNode {
     return this.source as unknown as MediaStreamAudioSourceNode;
   }
@@ -157,7 +168,9 @@ function renderControls(
 } {
   const onSendTts = options.onSendTts ?? vi.fn();
   const onUpdateTtsConfig = options.onUpdateTtsConfig ?? vi.fn();
-  const renderView = (viewOptions: RenderVoiceControlsOptions): React.ReactElement => (
+  const renderView = (
+    viewOptions: RenderVoiceControlsOptions,
+  ): React.ReactElement => (
     <VoiceControls
       socket={socket as unknown as BrowserVoiceSocket}
       isConnected={viewOptions.isConnected ?? true}
@@ -166,7 +179,11 @@ function renderControls(
       selectedEntityId="rover-a"
       browserTranscriptions={[]}
       ttsConfigState={viewOptions.ttsConfigState ?? configState}
-      voiceStatuses={viewOptions.voiceStatuses ?? viewOptions.ttsConfigState?.rovers ?? configState.rovers}
+      voiceStatuses={
+        viewOptions.voiceStatuses ??
+        viewOptions.ttsConfigState?.rovers ??
+        configState.rovers
+      }
       lastTtsAck={null}
       lastTtsResult={viewOptions.lastTtsResult ?? null}
       onSendTts={onSendTts}
@@ -179,12 +196,14 @@ function renderControls(
     onSendTts,
     onUpdateTtsConfig,
     rerenderControls: (nextOptions: RenderVoiceControlsOptions = {}) => {
-      rendered.rerender(renderView({
-        ...options,
-        onSendTts,
-        onUpdateTtsConfig,
-        ...nextOptions,
-      }));
+      rendered.rerender(
+        renderView({
+          ...options,
+          onSendTts,
+          onUpdateTtsConfig,
+          ...nextOptions,
+        }),
+      );
     },
   };
 }
@@ -195,6 +214,7 @@ describe("VoiceControls regressions", () => {
     captureMocks.stop.mockClear();
     FakeWalkieAudioContext.instances = [];
     FakeWalkieAudioContext.resumeGate = null;
+    FakeWalkieWorkletNode.instances = [];
     vi.useRealTimers();
     Object.defineProperty(window, "isSecureContext", {
       configurable: true,
@@ -212,7 +232,9 @@ describe("VoiceControls regressions", () => {
     const socket = new FakeSocket();
     const { onSendTts } = renderControls(socket);
 
-    const input = screen.getByPlaceholderText("Type message for rover speech output");
+    const input = screen.getByPlaceholderText(
+      "Type message for rover speech output",
+    );
     fireEvent.change(input, { target: { value: "  status report  " } });
     fireEvent.click(screen.getByText("Speak Now"));
 
@@ -313,9 +335,13 @@ describe("VoiceControls regressions", () => {
       },
     });
 
-    expect((await screen.findByRole("alert")).textContent).toContain("Walkie-talkie took priority");
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Walkie-talkie took priority",
+    );
     expect(
-      screen.getByText(/Rover speech stopped because live walkie-talkie started\./),
+      screen.getByText(
+        /Rover speech stopped because live walkie-talkie started\./,
+      ),
     ).toBeTruthy();
   });
 
@@ -343,7 +369,7 @@ describe("VoiceControls regressions", () => {
     });
 
     await waitFor(() =>
-      expect(screen.queryByText("Walkie-talkie took priority")).toBeNull()
+      expect(screen.queryByText("Walkie-talkie took priority")).toBeNull(),
     );
   });
 
@@ -351,9 +377,14 @@ describe("VoiceControls regressions", () => {
     Object.defineProperty(navigator, "mediaDevices", {
       configurable: true,
       value: {
-        getUserMedia: vi.fn(async () => ({
-          getTracks: () => [{ stop: vi.fn() } as unknown as MediaStreamTrack],
-        } as MediaStream)),
+        getUserMedia: vi.fn(
+          async () =>
+            ({
+              getTracks: () => [
+                { stop: vi.fn() } as unknown as MediaStreamTrack,
+              ],
+            }) as MediaStream,
+        ),
       },
     });
     Object.defineProperty(URL, "createObjectURL", {
@@ -366,7 +397,10 @@ describe("VoiceControls regressions", () => {
     });
     vi.stubGlobal("AudioContext", FakeWalkieAudioContext);
     vi.stubGlobal("AudioWorkletNode", FakeWalkieWorkletNode);
-    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 9));
+    vi.stubGlobal(
+      "requestAnimationFrame",
+      vi.fn(() => 9),
+    );
     vi.stubGlobal("cancelAnimationFrame", vi.fn());
     const socket = new FakeSocket();
     renderControls(socket);
@@ -398,8 +432,11 @@ describe("VoiceControls regressions", () => {
 
     fireEvent.click(screen.getByTestId("walkie-toggle"));
     await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.getByTestId("walkie-toggle").textContent)
-      .toContain("Starting"));
+    await waitFor(() =>
+      expect(screen.getByTestId("walkie-toggle").textContent).toContain(
+        "Starting",
+      ),
+    );
 
     fireEvent.click(screen.getByTestId("voice-command-toggle"));
     await waitFor(() => expect(captureMocks.start).toHaveBeenCalledTimes(1));
@@ -411,8 +448,9 @@ describe("VoiceControls regressions", () => {
       await pendingStream;
     });
     await waitFor(() => expect(stopTrack).toHaveBeenCalledTimes(1));
-    expect(socket.emitted.some((entry) => entry.event === "audio_stream"))
-      .toBe(false);
+    expect(socket.emitted.some((entry) => entry.event === "audio_stream")).toBe(
+      false,
+    );
   });
 
   it("does not reactivate walkie-talkie when switched during AudioContext resume", async () => {
@@ -424,9 +462,14 @@ describe("VoiceControls regressions", () => {
     Object.defineProperty(navigator, "mediaDevices", {
       configurable: true,
       value: {
-        getUserMedia: vi.fn(async () => ({
-          getTracks: () => [{ stop: stopTrack } as unknown as MediaStreamTrack],
-        } as MediaStream)),
+        getUserMedia: vi.fn(
+          async () =>
+            ({
+              getTracks: () => [
+                { stop: stopTrack } as unknown as MediaStreamTrack,
+              ],
+            }) as MediaStream,
+        ),
       },
     });
     Object.defineProperty(URL, "createObjectURL", {
@@ -439,22 +482,88 @@ describe("VoiceControls regressions", () => {
     });
     vi.stubGlobal("AudioContext", FakeWalkieAudioContext);
     vi.stubGlobal("AudioWorkletNode", FakeWalkieWorkletNode);
-    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 9));
+    vi.stubGlobal(
+      "requestAnimationFrame",
+      vi.fn(() => 9),
+    );
     vi.stubGlobal("cancelAnimationFrame", vi.fn());
     const socket = new FakeSocket();
     renderControls(socket);
 
     fireEvent.click(screen.getByTestId("walkie-toggle"));
-    await waitFor(() => expect(FakeWalkieAudioContext.instances[0]?.resumeCount)
-      .toBe(1));
+    await waitFor(() =>
+      expect(FakeWalkieAudioContext.instances[0]?.resumeCount).toBe(1),
+    );
     fireEvent.click(screen.getByTestId("voice-command-toggle"));
     await waitFor(() => expect(captureMocks.start).toHaveBeenCalledTimes(1));
 
-    await act(async () => { resolveResume(); });
+    await act(async () => {
+      resolveResume();
+    });
     await waitFor(() => expect(stopTrack).toHaveBeenCalledTimes(1));
     expect(FakeWalkieAudioContext.instances[0]?.closeCount).toBe(1);
     expect(requestAnimationFrame).not.toHaveBeenCalled();
-    expect(socket.emitted.some((entry) => entry.event === "audio_stream"))
-      .toBe(false);
+    expect(socket.emitted.some((entry) => entry.event === "audio_stream")).toBe(
+      false,
+    );
+  });
+
+  it("keeps the current runtime on legacy single-argument walkie payloads", async () => {
+    const stopTrack = vi.fn();
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn(
+          async () =>
+            ({
+              getTracks: () => [
+                { stop: stopTrack } as unknown as MediaStreamTrack,
+              ],
+            }) as MediaStream,
+        ),
+      },
+    });
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: vi.fn(() => "blob:walkie-worklet"),
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      value: vi.fn(),
+    });
+    vi.stubGlobal("AudioContext", FakeWalkieAudioContext);
+    vi.stubGlobal("AudioWorkletNode", FakeWalkieWorkletNode);
+    vi.stubGlobal(
+      "requestAnimationFrame",
+      vi.fn(() => 9),
+    );
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const socket = new FakeSocket();
+    renderControls(socket);
+
+    fireEvent.click(screen.getByTestId("walkie-toggle"));
+    await waitFor(() =>
+      expect(FakeWalkieAudioContext.instances[0]?.resumeCount).toBe(1),
+    );
+    await waitFor(() =>
+      expect(FakeWalkieWorkletNode.instances[0]).toBeTruthy(),
+    );
+
+    await act(async () => {
+      FakeWalkieWorkletNode.instances[0]?.port.onmessage?.({
+        data: {
+          type: "audio-data",
+          audioData: new Float32Array([0.25, -0.5]),
+        },
+      } as MessageEvent<unknown>);
+    });
+
+    const walkieEmit = socket.emitted.find(
+      (entry) => entry.event === "audio_stream",
+    );
+    expect(walkieEmit?.payload).toHaveLength(1);
+    expect(walkieEmit?.payload[0]).toEqual({
+      audio_data: [0.25, -0.5],
+    } satisfies LegacyWalkieAudioPayload);
   });
 });
