@@ -2,6 +2,7 @@ import React from "react";
 import type { TtsLanguage, TtsRuntimeConfig, VoiceStatus } from "@robo-fleet/shared/types";
 import { Languages, SlidersHorizontal, Users, Volume2 } from "lucide-react";
 import { StatusBadge } from "../atoms";
+import { AccordionTrigger, CollapsibleBody } from "../molecules";
 import {
   qualityLabel,
   speakerLabel,
@@ -27,6 +28,9 @@ export interface VoiceConfigCardProps {
   onQualityChange: (numSteps: number) => void;
   onSpeedChange: (speed: number) => void;
   onVolumeChange: (volume: number) => void;
+  /** When provided, the card renders as a collapsible accordion section. */
+  isOpen?: boolean;
+  onToggle?: () => void;
 }
 
 function voiceStatusVariant(
@@ -168,56 +172,62 @@ export const VoiceConfigCard: React.FC<VoiceConfigCardProps> = ({
   onQualityChange,
   onSpeedChange,
   onVolumeChange,
+  isOpen = true,
+  onToggle,
 }) => {
   const summaryText = selectedStatus
     ? voiceStatusSummary(selectedStatus)
     : "Waiting for authoritative rover voice state.";
 
-  return (
-    <div className="glass-card-light rounded-xl p-3 space-y-3">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <Volume2 className="h-4 w-4 text-orange-400" />
-            <h3 className="text-sm font-semibold text-white">Global TTS Config</h3>
-          </div>
-          <p className="text-xs text-white/55" data-testid="voice-config-summary">{summaryText}</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <div
-            data-testid={
-              pendingRevision === null
-                ? "voice-config-desired-revision"
-                : "voice-config-pending-revision"
-            }
-          >
-            <StatusBadge
-              variant={pendingRevision === null ? "success" : "warning"}
-              className="shrink-0"
-              label={
-                pendingRevision === null
-                  ? `Desired R${desiredRevision ?? 0}`
-                  : `Pending R${pendingRevision}`
-              }
-            />
-          </div>
-          <div data-testid="voice-config-applied-revision">
-            <StatusBadge
-              variant={appliedRovers === activeRovers ? "online" : "warning"}
-              label={`Applied ${appliedRovers}/${activeRovers}`}
-            />
-          </div>
-          <div data-testid="voice-config-active-rovers">
-            <StatusBadge
-              variant={voiceStatusVariant(selectedStatus)}
-              label={`${activeRovers} active`}
-            />
-          </div>
-        </div>
-      </div>
+  const titleBlock = (
+    <div className="flex items-center gap-2">
+      <Volume2 className="h-4 w-4 text-orange-400" />
+      <h3 className="text-sm font-semibold text-white">Global TTS Config</h3>
+    </div>
+  );
 
-      {config ? (
-        <div className="space-y-3">
+  const summaryBlock = (
+    <p className="text-xs text-white/55" data-testid="voice-config-summary">
+      {summaryText}
+    </p>
+  );
+
+  const revisionBadges = (
+    <div className="flex flex-wrap gap-2">
+      <div
+        data-testid={
+          pendingRevision === null
+            ? "voice-config-desired-revision"
+            : "voice-config-pending-revision"
+        }
+      >
+        <StatusBadge
+          variant={pendingRevision === null ? "success" : "warning"}
+          className="shrink-0"
+          label={
+            pendingRevision === null
+              ? `Desired R${desiredRevision ?? 0}`
+              : `Pending R${pendingRevision}`
+          }
+        />
+      </div>
+      <div data-testid="voice-config-applied-revision">
+        <StatusBadge
+          variant={appliedRovers === activeRovers ? "online" : "warning"}
+          label={`Applied ${appliedRovers}/${activeRovers}`}
+        />
+      </div>
+      <div data-testid="voice-config-active-rovers">
+        <StatusBadge
+          variant={voiceStatusVariant(selectedStatus)}
+          label={`${activeRovers} active`}
+        />
+      </div>
+    </div>
+  );
+
+  const configBody = config ? (
+    <div className="space-y-3">
           <ChoiceGroup
             label="Language"
             testIdPrefix="language"
@@ -306,7 +316,39 @@ export const VoiceConfigCard: React.FC<VoiceConfigCardProps> = ({
         <div className="rounded-xl border border-slate-700/60 bg-slate-900/60 p-3 text-xs text-white/55">
           Waiting for the server to publish the authoritative TTS configuration.
         </div>
-      )}
+      );
+
+  if (onToggle) {
+    return (
+      <div className="glass-card-light rounded-xl p-3">
+        <AccordionTrigger
+          isOpen={isOpen}
+          onToggle={onToggle}
+          testId="voice-accordion-tts-config"
+          right={revisionBadges}
+        >
+          {titleBlock}
+        </AccordionTrigger>
+        <CollapsibleBody isOpen={isOpen} className="pt-3">
+          <div className="space-y-3">
+            {summaryBlock}
+            {configBody}
+          </div>
+        </CollapsibleBody>
+      </div>
+    );
+  }
+
+  return (
+    <div className="glass-card-light rounded-xl p-3 space-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="space-y-1">
+          {titleBlock}
+          {summaryBlock}
+        </div>
+        {revisionBadges}
+      </div>
+      {configBody}
     </div>
   );
 };

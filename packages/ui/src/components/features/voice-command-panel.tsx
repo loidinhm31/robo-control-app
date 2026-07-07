@@ -6,6 +6,7 @@ import type {
 import { AlertCircle, Mic, Square } from "lucide-react";
 import type { BrowserVoiceCaptureState } from "../../hooks/use-browser-voice-capture";
 import { StatusBadge } from "../atoms";
+import { AccordionTrigger, CollapsibleBody } from "../molecules";
 
 const MAX_VISIBLE_HISTORY = 5;
 
@@ -20,6 +21,9 @@ interface VoiceCommandPanelProps {
   canStart: boolean;
   disabledReason: string | null;
   onToggleCapture: () => Promise<void>;
+  /** When provided, the panel renders as a collapsible accordion section. */
+  isOpen?: boolean;
+  onToggle?: () => void;
 }
 
 export function sanitizeStatusError(value: string | null): string | null {
@@ -49,6 +53,8 @@ export const VoiceCommandPanel: React.FC<VoiceCommandPanelProps> = ({
   canStart,
   disabledReason,
   onToggleCapture,
+  isOpen = true,
+  onToggle,
 }) => {
   const isCapturing = captureState === "capturing";
   const isTransitioning =
@@ -59,20 +65,23 @@ export const VoiceCommandPanel: React.FC<VoiceCommandPanelProps> = ({
     .filter((item) => item.source_kind === "browser")
     .slice(0, MAX_VISIBLE_HISTORY);
 
-  return (
-    <div className="glass-card-light rounded-xl p-3 space-y-3" data-testid="voice-command-panel">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Mic className="w-4 h-4 text-cyan-400" />
-          <h3 className="text-sm font-semibold text-white">Browser Voice Commands</h3>
-        </div>
-        <StatusBadge
-          variant={sttStatus?.state === "ready" ? "online" : "offline"}
-          label={statusLabel(sttStatus)}
-          animated={sttStatus?.state === "loading" || isCapturing}
-        />
-      </div>
+  const titleBlock = (
+    <div className="flex items-center gap-2">
+      <Mic className="w-4 h-4 text-cyan-400" />
+      <h3 className="text-sm font-semibold text-white">Browser Voice Commands</h3>
+    </div>
+  );
 
+  const statusBadge = (
+    <StatusBadge
+      variant={sttStatus?.state === "ready" ? "online" : "offline"}
+      label={statusLabel(sttStatus)}
+      animated={sttStatus?.state === "loading" || isCapturing}
+    />
+  );
+
+  const panelBody = (
+    <>
       <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] font-mono">
         <dt className="text-slate-500">profile</dt>
         <dd className="text-syntax-cyan text-right" data-testid="stt-profile">
@@ -158,6 +167,34 @@ export const VoiceCommandPanel: React.FC<VoiceCommandPanelProps> = ({
           ))
         )}
       </div>
+      </>
+  );
+
+  if (onToggle) {
+    return (
+      <div className="glass-card-light rounded-xl p-3" data-testid="voice-command-panel">
+        <AccordionTrigger
+          isOpen={isOpen}
+          onToggle={onToggle}
+          testId="voice-accordion-commands"
+          right={statusBadge}
+        >
+          {titleBlock}
+        </AccordionTrigger>
+        <CollapsibleBody isOpen={isOpen} className="pt-3">
+          <div className="space-y-3">{panelBody}</div>
+        </CollapsibleBody>
+      </div>
+    );
+  }
+
+  return (
+    <div className="glass-card-light rounded-xl p-3 space-y-3" data-testid="voice-command-panel">
+      <div className="flex items-center justify-between gap-2">
+        {titleBlock}
+        {statusBadge}
+      </div>
+      {panelBody}
     </div>
   );
 };
