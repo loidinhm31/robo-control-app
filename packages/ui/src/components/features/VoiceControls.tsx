@@ -25,7 +25,7 @@ import {
 import { useWalkieCapture } from "../../hooks/use-walkie-capture";
 import { DraggablePanel } from "../organisms";
 import { StatusBadge } from "../atoms";
-import { InputWithAction } from "../molecules";
+import { AccordionTrigger, CollapsibleBody, InputWithAction } from "../molecules";
 import { VoiceCommandPanel } from "./voice-command-panel";
 import {
   buildAckAlert,
@@ -106,6 +106,19 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
   const [pendingRevision, setPendingRevision] = useState<number | null>(null);
   const [pendingBaseRevision, setPendingBaseRevision] = useState<number | null>(
     null,
+  );
+  const [openSections, setOpenSections] = useState({
+    ttsConfig: false,
+    speak: false,
+    commands: false,
+    walkie: false,
+  });
+
+  const toggleSection = useCallback(
+    (key: keyof typeof openSections): void => {
+      setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+    },
+    [],
   );
 
   const ttsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -439,47 +452,57 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
               "debounced",
             );
           }}
+          isOpen={openSections.ttsConfig}
+          onToggle={() => toggleSection("ttsConfig")}
         />
 
-        <div className="glass-card-light rounded-xl p-3 space-y-2">
-          <div className="flex items-center justify-between gap-2">
+        <div className="glass-card-light rounded-xl p-3">
+          <AccordionTrigger
+            isOpen={openSections.speak}
+            onToggle={() => toggleSection("speak")}
+            testId="voice-accordion-speak"
+            right={
+              <div data-testid="tts-status-badge">
+                <StatusBadge
+                  variant={ttsDisabledReason ? "warning" : "success"}
+                  label={ttsDisabledReason ? "TTS blocked" : "TTS ready"}
+                />
+              </div>
+            }
+          >
             <div className="flex items-center gap-2">
               <Volume2 className="h-4 w-4 text-orange-400" />
-              <h3 className="text-sm font-semibold text-white">
-                Speak Message
-              </h3>
+              <h3 className="text-sm font-semibold text-white">Speak Message</h3>
             </div>
-            <div data-testid="tts-status-badge">
-              <StatusBadge
-                variant={ttsDisabledReason ? "warning" : "success"}
-                label={ttsDisabledReason ? "TTS blocked" : "TTS ready"}
+          </AccordionTrigger>
+          <CollapsibleBody isOpen={openSections.speak} className="pt-3">
+            <div className="space-y-2">
+              <InputWithAction
+                value={ttsText}
+                onChange={setTtsText}
+                onSubmit={sendTTS}
+                placeholder="Type message for rover speech output"
+                icon={Send}
+                buttonText="Speak Now"
+                disabled={Boolean(ttsDisabledReason) || isSendingTTS}
+                inputTestId="tts-text-input"
+                buttonTestId="tts-submit-button"
               />
+              <p className="text-xs text-white/55">
+                Uses the current authoritative global TTS config.
+              </p>
+              {ttsDisabledReason && (
+                <p
+                  data-testid="tts-disabled-reason"
+                  role="status"
+                  aria-live="polite"
+                  className="text-xs text-amber-200"
+                >
+                  {ttsDisabledReason}
+                </p>
+              )}
             </div>
-          </div>
-          <InputWithAction
-            value={ttsText}
-            onChange={setTtsText}
-            onSubmit={sendTTS}
-            placeholder="Type message for rover speech output"
-            icon={Send}
-            buttonText="Speak Now"
-            disabled={Boolean(ttsDisabledReason) || isSendingTTS}
-            inputTestId="tts-text-input"
-            buttonTestId="tts-submit-button"
-          />
-          <p className="text-xs text-white/55">
-            Uses the current authoritative global TTS config.
-          </p>
-          {ttsDisabledReason && (
-            <p
-              data-testid="tts-disabled-reason"
-              role="status"
-              aria-live="polite"
-              className="text-xs text-amber-200"
-            >
-              {ttsDisabledReason}
-            </p>
-          )}
+          </CollapsibleBody>
         </div>
 
         <VoiceCommandPanel
@@ -493,53 +516,63 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
           canStart={disabledReason === null}
           disabledReason={disabledReason}
           onToggleCapture={toggleBrowserCapture}
+          isOpen={openSections.commands}
+          onToggle={() => toggleSection("commands")}
         />
 
-        <div className="glass-card-light rounded-xl p-3 space-y-2">
-          <div className="flex items-center justify-between">
+        <div className="glass-card-light rounded-xl p-3">
+          <AccordionTrigger
+            isOpen={openSections.walkie}
+            onToggle={() => toggleSection("walkie")}
+            testId="voice-accordion-walkie"
+            right={
+              <StatusBadge
+                variant={isWalkieActive ? "online" : "offline"}
+                label={isWalkieActive ? "Walkie live" : "Walkie idle"}
+                animated={isWalkieActive}
+              />
+            }
+          >
             <div className="flex items-center gap-2">
               <Headphones className="h-4 w-4 text-cyan-400" />
-              <span className="text-sm font-semibold text-white">
-                Walkie-Talkie
-              </span>
+              <span className="text-sm font-semibold text-white">Walkie-Talkie</span>
             </div>
-            <StatusBadge
-              variant={isWalkieActive ? "online" : "offline"}
-              label={isWalkieActive ? "Walkie live" : "Walkie idle"}
-              animated={isWalkieActive}
-            />
-          </div>
-          <p className="text-xs text-white/60">
-            Live mic stream. Preempts browser capture and local TTS while
-            active.
-          </p>
-          <button
-            type="button"
-            onClick={() => void toggleWalkieTalkie()}
-            disabled={!isConnected || isWalkieStarting}
-            data-testid="walkie-toggle"
-            className={`w-full rounded-lg px-4 py-2 font-semibold transition-all duration-200 ${
-              isWalkieActive
-                ? "bg-red-500/20 text-red-400 hover:bg-red-500/30"
-                : "bg-green-500/20 text-green-400 hover:bg-green-500/30"
-            } disabled:cursor-not-allowed disabled:opacity-50`}
-          >
-            {isWalkieStarting ? "Starting…" : isWalkieActive ? "Stop" : "Start"}
-          </button>
-          {isWalkieActive && (
-            <div>
-              <div className="mb-1 flex justify-between text-xs text-white/60">
-                <span>Audio Level</span>
-                <span>{Math.round(walkieAudioLevel * 100)}%</span>
-              </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-700/50">
-                <div
-                  className="h-full bg-emerald-500 transition-all duration-100"
-                  style={{ width: `${Math.min(100, walkieAudioLevel * 100)}%` }}
-                />
-              </div>
+          </AccordionTrigger>
+          <CollapsibleBody isOpen={openSections.walkie} className="pt-3">
+            <div className="space-y-2">
+              <p className="text-xs text-white/60">
+                Live mic stream. Preempts browser capture and local TTS while
+                active.
+              </p>
+              <button
+                type="button"
+                onClick={() => void toggleWalkieTalkie()}
+                disabled={!isConnected || isWalkieStarting}
+                data-testid="walkie-toggle"
+                className={`w-full rounded-lg px-4 py-2 font-semibold transition-all duration-200 ${
+                  isWalkieActive
+                    ? "bg-red-500/20 text-red-400 hover:bg-red-500/30"
+                    : "bg-green-500/20 text-green-400 hover:bg-green-500/30"
+                } disabled:cursor-not-allowed disabled:opacity-50`}
+              >
+                {isWalkieStarting ? "Starting…" : isWalkieActive ? "Stop" : "Start"}
+              </button>
+              {isWalkieActive && (
+                <div>
+                  <div className="mb-1 flex justify-between text-xs text-white/60">
+                    <span>Audio Level</span>
+                    <span>{Math.round(walkieAudioLevel * 100)}%</span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-700/50">
+                    <div
+                      className="h-full bg-emerald-500 transition-all duration-100"
+                      style={{ width: `${Math.min(100, walkieAudioLevel * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
-          )}
+          </CollapsibleBody>
         </div>
       </div>
     </DraggablePanel>

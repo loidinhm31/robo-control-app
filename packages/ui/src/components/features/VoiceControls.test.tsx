@@ -579,4 +579,29 @@ describe("VoiceControls regressions", () => {
       frame_id: 1,
     });
   });
+
+  it("renders compact accordion sections that stay collapsed by default and expand on click", () => {
+    const socket = new FakeSocket();
+    renderControls(socket);
+
+    // All four sections are collapsed by default for a compact floating panel.
+    const triggers = [
+      "voice-accordion-tts-config",
+      "voice-accordion-speak",
+      "voice-accordion-commands",
+      "voice-accordion-walkie",
+    ];
+    for (const testId of triggers) {
+      expect(screen.getByTestId(testId).getAttribute("aria-expanded")).toBe("false");
+    }
+
+    // Collapsed bodies keep their controls mounted so queries still resolve.
+    expect(screen.getByTestId("tts-speed-slider")).toBeTruthy();
+    expect(screen.getByTestId("walkie-toggle")).toBeTruthy();
+
+    // Expanding one section flips only its own trigger state.
+    fireEvent.click(screen.getByTestId("voice-accordion-tts-config"));
+    expect(screen.getByTestId("voice-accordion-tts-config").getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByTestId("voice-accordion-speak").getAttribute("aria-expanded")).toBe("false");
+  });
 });

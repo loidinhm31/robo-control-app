@@ -77,6 +77,21 @@ async function voiceLocators(page: Page) {
   };
 }
 
+async function expandVoiceAccordions(page: Page) {
+  for (const testId of [
+    "voice-accordion-tts-config",
+    "voice-accordion-speak",
+    "voice-accordion-commands",
+    "voice-accordion-walkie",
+  ]) {
+    const trigger = page.getByTestId(testId);
+    if ((await trigger.getAttribute("aria-expanded")) !== "true") {
+      await trigger.click();
+      await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    }
+  }
+}
+
 async function openVoice(page: Page) {
   await openLiveApp(page);
   await openVoicePanel(page);
@@ -86,6 +101,7 @@ async function openVoice(page: Page) {
   await expect(page.getByTestId("voice-config-applied-revision")).toHaveText("Applied 1/1", {
     timeout: 10_000,
   });
+  await expandVoiceAccordions(page);
 }
 
 async function submitTtsAndWaitForReady(
@@ -269,6 +285,7 @@ test.describe("edge voice live @edge-voice-live", () => {
     await page.getByTestId("server-settings-connect").click();
     await expect(page.getByText("[ONLINE]")).toBeVisible({ timeout: 30_000 });
     await openVoicePanel(page);
+    await expandVoiceAccordions(page);
     await expect(ui.desiredRevision).toHaveText(desiredBeforeReconnect ?? "", { timeout: 30_000 });
     await expect(ui.appliedRevision).toHaveText("Applied 1/1", { timeout: 10_000 });
     await assertVoiceConfig(ui, ALT_CONFIG);
