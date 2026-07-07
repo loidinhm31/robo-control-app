@@ -762,7 +762,10 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
   };
 
   return (
-      <div className="relative w-full h-full bg-black rounded-lg overflow-hidden">
+      <div
+        className="relative w-full h-full min-h-[240px] sm:min-h-[300px] md:min-h-[360px] lg:min-h-[420px] bg-black rounded-lg overflow-hidden"
+        data-testid="camera-viewer"
+      >
         {/* Canvas for rendering JPEG frames */}
         <canvas
             ref={canvasRef}
@@ -772,10 +775,13 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
         />
 
         {/* Controls overlay with toggle */}
-        <div className="absolute top-4 right-4 flex flex-row gap-2">
+        <div className="absolute top-4 right-4 bottom-4 flex flex-row gap-2 items-start">
           {/* Control buttons */}
 
-            <div className="flex flex-col gap-2">
+            <div
+              className="flex flex-col gap-2 max-h-full overflow-y-auto overscroll-contain pr-1 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:bg-white/20 [&::-webkit-scrollbar-thumb]:rounded"
+              data-testid="camera-controls-rail"
+            >
               {/* Close button - only show if onClose is provided */}
               {onClose && (
                 <>
@@ -905,6 +911,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
                     onClick={toggleFullscreen}
                     className="p-2 bg-white/10 hover:bg-white/20 rounded-lg backdrop-blur-md transition"
                     title="Toggle Fullscreen"
+                    data-testid="camera-fullscreen-toggle"
                 >
                   {isFullscreen ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
                 </button>
