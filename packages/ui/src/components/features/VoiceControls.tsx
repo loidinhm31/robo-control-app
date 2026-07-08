@@ -121,8 +121,8 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
     [],
   );
 
-  const ttsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const configDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const ttsTimerRef = useRef<number | null>(null);
+  const configDebounceRef = useRef<number | null>(null);
   const draftConfigRef = useRef<TtsRuntimeConfig | null>(null);
   const ttsConfigStateRef = useRef<TtsConfigState | null>(ttsConfigState);
   const pendingRevisionRef = useRef<number | null>(pendingRevision);
