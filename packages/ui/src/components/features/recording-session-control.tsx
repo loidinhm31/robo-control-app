@@ -1,5 +1,6 @@
 import { CircleStop, LoaderCircle, Mic, Play, Video } from "lucide-react";
 import type { RecordingSessionState, RecordingSessionStatus } from "@robo-fleet/shared/types";
+import { useRecordingElapsed } from "../../hooks/use-recording-elapsed";
 
 export interface RecordingSessionControlProps {
   entityId: string;
@@ -28,9 +29,8 @@ const STATE_COLORS: Record<RecordingSessionState | "idle", string> = {
   failed: "text-syntax-red border-syntax-red/50",
 };
 
-function elapsed(status?: RecordingSessionStatus): string {
-  if (!status) return "—";
-  const seconds = Math.max(0, Math.floor(status.duration_ms / 1000));
+function formatElapsed(durationMs: number): string {
+  const seconds = Math.max(0, Math.floor(durationMs / 1000));
   return `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${(seconds % 60).toString().padStart(2, "0")}`;
 }
 
@@ -43,6 +43,7 @@ export function RecordingSessionControl({
   onStop,
 }: RecordingSessionControlProps) {
   const state = status?.state ?? "idle";
+  const elapsedMs = useRecordingElapsed(status);
   const active = state === "starting" || state === "recording" || state === "stopping";
   const transition = pending || state === "starting" || state === "stopping";
   return (
@@ -57,7 +58,7 @@ export function RecordingSessionControl({
         </div>
       </header>
       <div className="mt-4 grid grid-cols-2 gap-3 text-xs font-mono">
-        <div><span className="text-slate-500">elapsed</span><p className="text-syntax-cyan">{elapsed(status)}</p></div>
+        <div><span className="text-slate-500">elapsed</span><p className="text-syntax-cyan">{status ? formatElapsed(elapsedMs) : "—"}</p></div>
         <div><span className="text-slate-500">bytes</span><p className="text-syntax-cyan">{status?.bytes_written.toLocaleString() ?? "—"}</p></div>
       </div>
       <div className="mt-4 flex flex-wrap gap-2 text-xs font-mono">
