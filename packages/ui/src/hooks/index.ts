@@ -43,3 +43,12 @@ export {
   type BrowserVoiceSocket,
   type UseBrowserVoiceCaptureReturn,
 } from "./use-browser-voice-capture";
+
+export {
+  useRecordingStore,
+  type ClipListState,
+  type RecordingClipFilter,
+  type RecordingSocket,
+  type RecordingStoreState,
+  type UseRecordingStoreResult,
+} from "./use-recording-store";

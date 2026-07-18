@@ -62,6 +62,7 @@ import { RobotLocationMap } from "../features/LocationMap";
 import { TranscriptionDisplay } from "../features/TranscriptionDisplay";
 import { VoiceControls } from "../features/VoiceControls";
 import { FloatingMetrics } from "../features/FloatingMetrics";
+import { MediaRecordingPage } from "./media-recording-page";
 import { IconBadge } from "../atoms";
 import { CollapsibleSection } from "../molecules";
 import { FleetSelector, JointControlPanel, ServerSettings, type SocketAuth } from "../organisms";
@@ -160,6 +161,7 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [showCamera, setShowCamera] = useState(false);
   const [showLocationMap, setShowLocationMap] = useState(false);
+  const [activeView, setActiveView] = useState<"control" | "recordings">("control");
 
   // LeKiwi joint position controls (now includes wheels)
   const [jointPositions, setJointPositions] = useState<ExtendedJointPositions>({
@@ -871,6 +873,10 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
               </button>
             </div>
           </div>
+          <nav className="mt-3 flex gap-1 border-t border-slate-800 pt-2" aria-label="Application view">
+            <button type="button" onClick={() => setActiveView("control")} aria-pressed={activeView === "control"} className={`min-h-11 rounded px-3 py-2 font-mono text-xs transition-colors ${activeView === "control" ? "border border-syntax-cyan/60 bg-slate-900 text-syntax-cyan" : "text-slate-500 hover:text-slate-200"}`} data-testid="control-view-tab">CONTROL</button>
+            <button type="button" onClick={() => setActiveView("recordings")} aria-pressed={activeView === "recordings"} className={`min-h-11 rounded px-3 py-2 font-mono text-xs transition-colors ${activeView === "recordings" ? "border border-syntax-cyan/60 bg-slate-900 text-syntax-cyan" : "text-slate-500 hover:text-slate-200"}`} data-testid="recordings-view-tab">RECORDINGS</button>
+          </nav>
         </div>
 
         <div className="p-3 md:p-4 space-y-3 md:space-y-4 pt-3 md:pt-4">
@@ -881,6 +887,16 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
             onSelectRover={selectRover}
             className="max-w-md"
           />
+
+          {activeView === "recordings" ? (
+            <MediaRecordingPage
+              socket={activeSocket}
+              isConnected={connection.isConnected}
+              isAuthenticated={sessionActive}
+              fleetStatus={fleetStatus}
+            />
+          ) : (
+            <>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Location Map Viewer */}
@@ -1169,6 +1185,8 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
               </div>
             </div>
           </div>
+            </>
+          )}
         </div>
       </div>
 

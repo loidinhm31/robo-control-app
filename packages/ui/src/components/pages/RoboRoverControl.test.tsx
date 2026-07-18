@@ -1,6 +1,5 @@
 // @vitest-environment happy-dom
 
-import React from "react";
 import {
   act,
   cleanup,

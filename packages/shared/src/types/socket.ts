@@ -35,6 +35,19 @@ import type {
   FleetSelectCommand,
   ActiveRoversStatus,
 } from "./fleet";
+import type {
+  RecordingClipQuery,
+  RecordingClipQueryResult,
+  RecordingPlaybackTicketRequest,
+  RecordingPlaybackTicketResult,
+  RecordingSessionCommand,
+  RecordingSessionCommandResult,
+  RecordingSessionStatus,
+  RecordingCommandAck,
+  RecordingCommandRejection,
+  RecordingStatusSnapshot,
+  SchedulerMediaOverrideCommand,
+} from "./recording";
 
 export interface LegacyAudioFrameEvent {
   timestamp: number;
@@ -119,6 +132,12 @@ export interface ServerToClientEvents {
   performance_metrics: (metrics: SystemMetrics) => void;
   fleet_status: (status: FleetStatus) => void;
   active_rovers_status: (status: ActiveRoversStatus) => void;
+  recording_session_command_result: (result: RecordingSessionCommandResult) => void;
+  recording_session_status: (status: RecordingSessionStatus) => void;
+  recording_clip_list_result: (result: RecordingClipQueryResult) => void;
+  recording_playback_ticket_result: (result: RecordingPlaybackTicketResult) => void;
+  recording_status: (status: RecordingStatusSnapshot) => void;
+  recording_command_status: (result: RecordingCommandAck | RecordingCommandRejection) => void;
 }
 
 export interface ClientToServerEvents {
@@ -143,6 +162,10 @@ export interface ClientToServerEvents {
   voice_command_audio: (frame: VoiceCommandAudioFrame) => void;
   performance_control: (control: { enabled: boolean }) => void;
   fleet_select: (command: FleetSelectCommand) => void;
+  recording_session_command: (command: RecordingSessionCommand) => void;
+  recording_clip_list: (query: RecordingClipQuery) => void;
+  recording_playback_ticket: (request: RecordingPlaybackTicketRequest) => void;
+  recording_command: (command: { command: SchedulerMediaOverrideCommand }) => void;
 }
 
 function verifySocketContracts(): void {

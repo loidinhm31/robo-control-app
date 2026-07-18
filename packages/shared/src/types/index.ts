@@ -90,3 +90,33 @@ export type {
   FleetRosterUpdate,
   ActiveRoversStatus,
 } from "./fleet";
+
+// Manual recording and playback
+export {
+  RECORDING_PROTOCOL_VERSION,
+  createRecordingRequestId,
+  createRecordingStartCommand,
+  createRecordingStopCommand,
+  isValidRelativeRecordingDirectory,
+} from "./recording";
+export type {
+  RecordingAudioCodec,
+  RecordingClip,
+  RecordingClipQuery,
+  RecordingClipQueryResult,
+  RecordingReasonCode,
+  RecordingSessionAction,
+  RecordingSessionCommand,
+  RecordingSessionCommandResult,
+  RecordingSessionState,
+  RecordingSessionStatus,
+  RecordingPlaybackTicketRequest,
+  RecordingPlaybackTicketResult,
+  RecordingVideoCodec,
+  RecordingCommandAck,
+  RecordingCommandRejection,
+  RecordingDeviceState,
+  RecordingResourceState,
+  RecordingStatusSnapshot,
+  SchedulerMediaOverrideCommand,
+} from "./recording";
