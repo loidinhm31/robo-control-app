@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Socket } from "socket.io-client";
 import type { FleetStatus, RecordingClip, ServerToClientEvents, ClientToServerEvents } from "@robo-fleet/shared/types";
 import {
@@ -14,18 +14,20 @@ type RecordingPageSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
 interface MediaRecordingPageProps {
   socket: RecordingPageSocket | null;
+  playbackOrigin: string;
   isConnected: boolean;
   isAuthenticated: boolean;
   fleetStatus: FleetStatus | null;
 }
 
-export function MediaRecordingPage({ socket, isConnected, isAuthenticated, fleetStatus }: MediaRecordingPageProps) {
+export function MediaRecordingPage({ socket, playbackOrigin, isConnected, isAuthenticated, fleetStatus }: MediaRecordingPageProps) {
   const [outputDirectory, setOutputDirectory] = useState("manual");
   const [roverFilter, setRoverFilter] = useState("");
   const [selectedClip, setSelectedClip] = useState<RecordingClip | null>(null);
   const [playbackLoading, setPlaybackLoading] = useState(false);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [playbackTick, setPlaybackTick] = useState(0);
+  const playbackFailureRecordingIdRef = useRef<string | null>(null);
   const {
     state: recordingState,
     startRecording,
@@ -51,7 +53,7 @@ export function MediaRecordingPage({ socket, isConnected, isAuthenticated, fleet
   const ticketIsValid = ticketExpiresAt !== undefined && ticketExpiresAt > Date.now();
 
   useEffect(() => {
-    if (!selectedClip || (selectedTicket && ticketIsValid) || !isAuthenticated) return;
+    if (!selectedClip || playbackFailureRecordingIdRef.current === selectedClip.recording_id || (selectedTicket && ticketIsValid) || !isAuthenticated || playbackError) return;
     let cancelled = false;
     setPlaybackLoading(true);
     setPlaybackError(null);
@@ -61,7 +63,7 @@ export function MediaRecordingPage({ socket, isConnected, isAuthenticated, fleet
       if (!cancelled) setPlaybackLoading(false);
     });
     return () => { cancelled = true; };
-  }, [isAuthenticated, playbackTick, requestPlaybackTicket, selectedClip, selectedTicket, ticketIsValid]);
+  }, [isAuthenticated, playbackError, playbackTick, requestPlaybackTicket, selectedClip, selectedTicket, ticketIsValid]);
 
   useEffect(() => {
     if (ticketExpiresAt === undefined || !ticketIsValid) return;
@@ -104,8 +106,8 @@ export function MediaRecordingPage({ socket, isConnected, isAuthenticated, fleet
       <section aria-labelledby="active-recordings-heading"><div className="mb-3 flex items-center justify-between"><h2 id="active-recordings-heading" className="font-mono text-sm font-bold text-syntax-green">active_sessions</h2><span className="font-mono text-xs text-slate-500">{isAuthenticated ? "signed-in" : "sign-in required"}</span></div><div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">{statuses.length === 0 ? <p className="col-span-full rounded border border-slate-700 p-6 text-center font-mono text-xs text-slate-500">{"// no active rovers"}</p> : statuses.map(({ entityId, status }) => <RecordingSessionControl key={entityId} entityId={entityId} status={status} pending={recordingState.pendingSessions.has(entityId)} canStart={Boolean(isConnected && isAuthenticated && selectedEntityId === entityId && !recordingDirectoryError(outputDirectory))} onStart={() => handleStart(entityId)} onStop={() => status?.recording_id && handleStop(status.recording_id, entityId)} />)}</div></section>
       {recordingState.error && <p className="rounded border border-syntax-red/50 bg-syntax-red/10 p-3 font-mono text-xs text-syntax-red" role="alert">{recordingState.error}<button type="button" onClick={clearError} className="ml-3 underline">dismiss</button></p>}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(320px,0.85fr)]">
-        <RecordingClipBrowser clips={visibleClips} roverFilter={roverFilter} roverIds={roverIds} loading={recordingState.clipListState === "loading"} error={recordingState.clipListError} selectedClipId={selectedClip?.recording_id ?? null} onFilterChange={(entityId) => { setRoverFilter(entityId); requestClipList({ entity_id: entityId || null }); }} onRefresh={refreshClips} onSelect={(clip) => { setSelectedClip(clip); setPlaybackError(null); }} />
-        <RecordingPlaybackPanel clip={selectedClip} ticket={ticketIsValid ? selectedTicket : null} loading={playbackLoading} error={playbackError} onRequest={() => { if (selectedClip) clearTicket(selectedClip.recording_id); setPlaybackTick((value) => value + 1); }} onPlaybackReady={() => setPlaybackError(null)} onPlaybackError={() => { if (selectedClip) clearTicket(selectedClip.recording_id); setPlaybackError("playback ticket expired or media is unavailable"); setPlaybackTick((value) => value + 1); }} />
+        <RecordingClipBrowser clips={visibleClips} roverFilter={roverFilter} roverIds={roverIds} loading={recordingState.clipListState === "loading"} error={recordingState.clipListError} selectedClipId={selectedClip?.recording_id ?? null} onFilterChange={(entityId) => { setRoverFilter(entityId); requestClipList({ entity_id: entityId || null }); }} onRefresh={refreshClips} onSelect={(clip) => { playbackFailureRecordingIdRef.current = null; setSelectedClip(clip); setPlaybackError(null); }} />
+        <RecordingPlaybackPanel clip={selectedClip} ticket={ticketIsValid ? selectedTicket : null} playbackOrigin={playbackOrigin} loading={playbackLoading} error={playbackError} onRequest={() => { if (selectedClip) { playbackFailureRecordingIdRef.current = null; clearTicket(selectedClip.recording_id); } setPlaybackError(null); setPlaybackTick((value) => value + 1); }} onPlaybackReady={() => setPlaybackError(null)} onPlaybackError={() => { if (selectedClip) { playbackFailureRecordingIdRef.current = selectedClip.recording_id; clearTicket(selectedClip.recording_id); } setPlaybackError("playback ticket expired or media is unavailable"); }} />
       </div>
     </main>
   );

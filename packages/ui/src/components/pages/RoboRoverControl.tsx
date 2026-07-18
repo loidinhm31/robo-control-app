@@ -891,6 +891,7 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
           {activeView === "recordings" ? (
             <MediaRecordingPage
               socket={activeSocket}
+              playbackOrigin={serverUrl}
               isConnected={connection.isConnected}
               isAuthenticated={sessionActive}
               fleetStatus={fleetStatus}

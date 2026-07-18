@@ -644,28 +644,41 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
     };
   }, [socket, streamEnabled]);
 
+  const stopStreamDemand = () => {
+    if (!socket || !streamEnabled) return;
+
+    resetAudio();
+    setStreamEnabled(false);
+    streamDemandActiveRef.current = false;
+    lastVideoFrameAtRef.current = null;
+    resetVideoStats();
+    socket.emit("stream_control", {
+      command: "stop",
+      video_enabled: false,
+      target_fps: 15,
+    });
+    console.log("Stream stopped");
+  };
+
   // Stream control
   const toggleStream = () => {
     if (!socket) return;
 
-    const newState = !streamEnabled;
-    if (newState && audioEnabled) void activateAudio();
-    if (!newState) resetAudio();
-    setStreamEnabled(newState);
-    streamDemandActiveRef.current = newState;
-
-    if (!newState) {
-      lastVideoFrameAtRef.current = null;
-      resetVideoStats();
+    if (streamEnabled) {
+      stopStreamDemand();
+      return;
     }
 
+    if (audioEnabled) void activateAudio();
+    setStreamEnabled(true);
+    streamDemandActiveRef.current = true;
     socket.emit("stream_control", {
-      command: newState ? "start" : "stop",
-      video_enabled: newState,
+      command: "start",
+      video_enabled: true,
       target_fps: 15,
     });
 
-    console.log(newState ? "Stream started" : "Stream stopped");
+    console.log("Stream started");
   };
 
   const toggleVideo = () => {
@@ -703,6 +716,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
     setCameraEnabled(newState);
 
     if (!newState) {
+      stopStreamDemand();
       lastVideoFrameAtRef.current = null;
       resetVideoStats();
     }
