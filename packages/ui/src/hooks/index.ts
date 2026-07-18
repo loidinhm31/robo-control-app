@@ -52,3 +52,5 @@ export {
   type RecordingStoreState,
   type UseRecordingStoreResult,
 } from "./use-recording-store";
+
+export { useRecordingElapsed } from "./use-recording-elapsed";
