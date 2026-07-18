@@ -1,0 +1,44 @@
+// @vitest-environment happy-dom
+
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import type { RecordingSocket } from "../../hooks";
+import { recordingClipFixture } from "@robo-fleet/shared/types/recording-fixtures";
+import { MediaRecordingPage } from "./media-recording-page";
+
+type Handler = (...args: unknown[]) => void;
+
+class FakeSocket {
+  connected = true;
+  readonly emitted: Array<[string, unknown]> = [];
+  private readonly handlers = new Map<string, Set<Handler>>();
+  on(event: string, handler: Handler): this { const handlers = this.handlers.get(event) ?? new Set<Handler>(); handlers.add(handler); this.handlers.set(event, handlers); return this; }
+  off(event: string, handler: Handler): this { this.handlers.get(event)?.delete(handler); return this; }
+  emit(event: string, payload: unknown): boolean { this.emitted.push([event, payload]); return true; }
+  dispatch(event: string, ...args: unknown[]): void { for (const handler of this.handlers.get(event) ?? []) handler(...args); }
+}
+
+afterEach(cleanup);
+
+describe("MediaRecordingPage", () => {
+  it("keeps concurrent rover cards independent and sends only relative start paths", () => {
+    const socket = new FakeSocket();
+    render(<MediaRecordingPage socket={socket as unknown as RecordingSocket} isConnected isAuthenticated fleetStatus={{ selected_entity: "rover-a", fleet_roster: ["rover-a", "rover-b"], timestamp: 1 }} />);
+    expect(screen.getAllByText("rover-a").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("rover-b").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getAllByRole("button", { name: "START RECORDING" })[0]);
+    const command = socket.emitted.find(([event]) => event === "recording_session_command")?.[1] as { action: string; entity_id: string; relative_directory: string };
+    expect(command).toMatchObject({ action: "start", entity_id: "rover-a", relative_directory: "manual" });
+    expect(command.relative_directory).not.toContain("/");
+  });
+
+  it("only exposes finalized clips to the ticketed player", () => {
+    const socket = new FakeSocket();
+    render(<MediaRecordingPage socket={socket as unknown as RecordingSocket} isConnected isAuthenticated fleetStatus={{ selected_entity: "rover-a", fleet_roster: ["rover-a"], timestamp: 1 }} />);
+    const listRequest = socket.emitted.find(([event]) => event === "recording_clip_list")?.[1] as { request_id: string };
+    act(() => socket.dispatch("recording_clip_list_result", { protocol_version: 1, request_id: listRequest.request_id, accepted: true, clips: [recordingClipFixture], reason_code: null, detail: null }));
+    fireEvent.click(screen.getByText(recordingClipFixture.relative_path));
+    expect(socket.emitted.some(([event]) => event === "recording_playback_ticket")).toBe(true);
+    expect(screen.queryByTestId("recording-playback-video")).toBeNull();
+  });
+});

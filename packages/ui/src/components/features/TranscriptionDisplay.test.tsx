@@ -1,6 +1,5 @@
 // @vitest-environment happy-dom
 
-import React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { SpeechTranscription, SttStatus } from "@robo-fleet/shared/types";
 import { afterEach, describe, expect, it } from "vitest";

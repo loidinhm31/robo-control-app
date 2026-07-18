@@ -76,7 +76,7 @@ class FakeWalkieAudioContext {
   readonly analyser = Object.assign(new FakeAudioNode(), {
     fftSize: 0,
     frequencyBinCount: 128,
-    getByteFrequencyData: (data: Uint8Array): void => data.fill(0),
+    getByteFrequencyData: (data: Uint8Array): void => { data.fill(0); },
   });
   readonly audioWorklet = { addModule: vi.fn(async () => undefined) };
   state: AudioContextState = "suspended";

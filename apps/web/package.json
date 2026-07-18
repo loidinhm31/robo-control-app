@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "check-types": "tsc --noEmit",
     "test:e2e:stream-live": "playwright test -c ./playwright.config.ts --grep @stream-live --output test-results/stream-live",
-    "test:e2e:edge-voice-live": "PLAYWRIGHT_USE_FAKE_MEDIA=true playwright test -c ./playwright.config.ts --grep @edge-voice-live --output test-results/edge-voice-live"
+    "test:e2e:edge-voice-live": "PLAYWRIGHT_USE_FAKE_MEDIA=true playwright test -c ./playwright.config.ts --grep @edge-voice-live --output test-results/edge-voice-live",
+    "test:e2e:recording": "playwright test -c ./playwright.config.ts --grep @recording --output test-results/recording"
   },
   "dependencies": {
     "@robo-fleet/shared": "workspace:*",

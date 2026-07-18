@@ -20,15 +20,17 @@ import {
   X,
   XCircle
 } from "lucide-react";
-import {Socket} from "socket.io-client";
-import type {DetectionFrame, TrackingTelemetry, WebTrackingCommand} from "@robo-fleet/shared/types";
+import type { Socket } from "socket.io-client";
+import type { ClientToServerEvents, DetectionFrame, ServerToClientEvents, TrackingTelemetry, WebTrackingCommand } from "@robo-fleet/shared/types";
 import {getClassColor} from "@robo-fleet/shared/constants";
 import {
   shouldResetVideoStats,
 } from "../../lib";
 import {useAudioStream} from "../../hooks";
+import {useSchedulerDeviceOverrides} from "./use-scheduler-device-overrides";
 
 type ViewMode = "camera" | "camera_with_detections" | "detections_only";
+type RoboFleetSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
 interface JPEGVideoFrame {
   timestamp: number;
@@ -60,14 +62,18 @@ interface StreamStats {
 
 interface CameraViewerProps {
   isConnected: boolean;
-  socket: Socket | null;
+  socket: RoboFleetSocket | null;
   onClose?: () => void;
+  isAuthenticated?: boolean;
+  selectedEntityId?: string | null;
 }
 
 export const CameraViewer: React.FC<CameraViewerProps> = ({
   isConnected,
   socket,
   onClose,
+  isAuthenticated = true,
+  selectedEntityId,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imgRef = useRef<HTMLImageElement>(new Image());
@@ -132,6 +138,18 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
     enabled: streamEnabled && audioEnabled,
     debugEnabled: audioDebugEnabled,
   });
+  const schedulerMode = selectedEntityId !== undefined;
+  const schedulerOverrides = useSchedulerDeviceOverrides({
+    socket,
+    selectedEntityId: selectedEntityId ?? null,
+    isAuthenticated,
+  });
+  const effectiveCameraEnabled = schedulerMode && schedulerOverrides.camera.actual !== null
+    ? schedulerOverrides.camera.actual
+    : cameraEnabled;
+  const effectiveAudioEnabled = schedulerMode && schedulerOverrides.audio.actual !== null
+    ? schedulerOverrides.audio.actual
+    : audioEnabled;
 
   const revokeActiveObjectUrl = () => {
     if (activeObjectUrlRef.current) {
@@ -225,6 +243,25 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
     });
     streamDemandActiveRef.current = true;
   }, [socket, streamEnabled]);
+
+  useEffect(() => {
+    if (!socket || !schedulerMode || !isConnected) return;
+    socket.emit("stream_control", {
+      command: "start",
+      video_enabled: true,
+      target_fps: 15,
+    });
+    streamDemandActiveRef.current = true;
+    return () => {
+      if (!streamDemandActiveRef.current) return;
+      socket.emit("stream_control", {
+        command: "stop",
+        video_enabled: false,
+        target_fps: 15,
+      });
+      streamDemandActiveRef.current = false;
+    };
+  }, [isConnected, schedulerMode, selectedEntityId, socket]);
 
   useEffect(() => {
     const syncVideoStats = () => {
@@ -639,7 +676,11 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
   const toggleAudio = () => {
     if (!socket) return;
 
-    const newState = !audioEnabled;
+    const newState = !effectiveAudioEnabled;
+    if (schedulerMode) {
+      schedulerOverrides.requestAudioOverride(newState);
+      return;
+    }
     if (newState && streamEnabled) void activateAudio();
     if (!newState) resetAudio();
     setAudioEnabled(newState);
@@ -654,7 +695,11 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
   const toggleCamera = () => {
     if (!socket) return;
 
-    const newState = !cameraEnabled;
+    const newState = !effectiveCameraEnabled;
+    if (schedulerMode) {
+      schedulerOverrides.requestCameraOverride(newState);
+      return;
+    }
     setCameraEnabled(newState);
 
     if (!newState) {
@@ -823,11 +868,17 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
                 <button
                     onClick={toggleCamera}
                     className="p-2 bg-white/10 hover:bg-white/20 rounded-lg backdrop-blur-md transition"
-                    title={cameraEnabled ? "Turn Camera Off" : "Turn Camera On"}
-                    disabled={!isConnected}
+                    title={schedulerMode && !isAuthenticated
+                      ? "Sign in to control recording"
+                      : schedulerOverrides.camera.error ?? (schedulerMode
+                        ? `${effectiveCameraEnabled ? "Temporarily turn camera off" : "Temporarily turn camera on"} (hardware: ${effectiveCameraEnabled ? "on" : "off"})`
+                        : (effectiveCameraEnabled ? "Turn Camera Off" : "Turn Camera On"))}
+                    aria-label={schedulerMode ? `Temporarily turn camera ${effectiveCameraEnabled ? "off" : "on"}` : (effectiveCameraEnabled ? "Turn camera off" : "Turn camera on")}
+                    aria-busy={schedulerMode ? schedulerOverrides.camera.pending : undefined}
+                    disabled={!isConnected || (schedulerMode && (!isAuthenticated || schedulerOverrides.camera.pending))}
                     data-testid="camera-power-toggle"
                 >
-                  <Power className={`w-5 h-5 ${!cameraEnabled ? "text-red-400" : "text-green-400"}`} />
+                  <Power className={`w-5 h-5 ${!effectiveCameraEnabled ? "text-red-400" : "text-green-400"}`} />
                 </button>
 
                 <button
@@ -842,10 +893,17 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
                 <button
                     onClick={toggleAudio}
                     className="p-2 bg-white/10 hover:bg-white/20 rounded-lg backdrop-blur-md transition"
-                    title={audioEnabled ? "Turn Audio Off" : "Turn Audio On"}
-                    disabled={!isConnected}
+                    title={schedulerMode && !isAuthenticated
+                      ? "Sign in to control recording"
+                      : schedulerOverrides.audio.error ?? (schedulerMode
+                        ? `${effectiveAudioEnabled ? "Temporarily turn audio off" : "Temporarily turn audio on"} (hardware: ${effectiveAudioEnabled ? "on" : "off"})`
+                        : (effectiveAudioEnabled ? "Turn Audio Off" : "Turn Audio On"))}
+                    aria-label={schedulerMode ? `Temporarily turn audio ${effectiveAudioEnabled ? "off" : "on"}` : (effectiveAudioEnabled ? "Turn audio off" : "Turn audio on")}
+                    aria-busy={schedulerMode ? schedulerOverrides.audio.pending : undefined}
+                    disabled={!isConnected || (schedulerMode && (!isAuthenticated || schedulerOverrides.audio.pending))}
+                    data-testid="audio-power-toggle"
                 >
-                  {audioEnabled ? <Volume2 className="w-5 h-5 text-green-400" /> : <VolumeX className="w-5 h-5 text-red-400" />}
+                  {effectiveAudioEnabled ? <Volume2 className="w-5 h-5 text-green-400" /> : <VolumeX className="w-5 h-5 text-red-400" />}
                 </button>
 
                 <button
@@ -873,7 +931,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
                     onClick={toggleDetection}
                     className="p-2 bg-white/10 hover:bg-white/20 rounded-lg backdrop-blur-md transition"
                     title={pipelineState === "Disabled" ? "Enable Detection" : "Disable Detection"}
-                    disabled={!isConnected || !cameraEnabled}
+                    disabled={!isConnected || !effectiveCameraEnabled}
                 >
                   <Scan className={`w-5 h-5 ${pipelineState !== "Disabled" ? "text-yellow-400" : "text-gray-400"}`} />
                 </button>

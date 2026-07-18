@@ -26,3 +26,8 @@ export {
 } from "./video-stream-state";
 export { normalizeWalkieAudioFrame } from "./walkie-audio-frame";
 export type { NormalizedWalkieAudioFrame } from "./walkie-audio-frame";
+export {
+  buildAudioOverrideCommand,
+  buildCameraOverrideCommand,
+} from "./scheduler-media-commands";
+export type { SchedulerMediaOverrideCommand } from "./scheduler-media-commands";
