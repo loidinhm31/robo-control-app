@@ -6,8 +6,8 @@ const nodeProcess = globalThis["process"] as
 const nodeEnv = nodeProcess?.["env"] ?? {};
 const chromiumExecutablePath = nodeEnv["CHROMIUM_EXECUTABLE_PATH"];
 
-// Self-contained config for layout-only e2e tests (no live socket backend
-// required). Playwright starts `vite preview` and tears it down automatically.
+// Self-contained config for layout-only E2E tests (no live socket backend
+// required). The dev server compiles the recording harness flag for its tests.
 export default defineConfig({
   testDir: "./e2e",
   timeout: 30_000,
@@ -22,9 +22,11 @@ export default defineConfig({
       : undefined,
   },
   webServer: {
-    command: "./node_modules/.bin/vite preview --host 127.0.0.1 --port 4173 --strictPort",
+    command: "VITE_RECORDING_E2E=true ./node_modules/.bin/vite --host 127.0.0.1 --port 4173 --strictPort",
     url: "http://127.0.0.1:4173",
-    reuseExistingServer: true,
+    // The recording suite needs VITE_RECORDING_E2E compiled into the client;
+    // reusing an arbitrary development server could silently omit that flag.
+    reuseExistingServer: false,
     timeout: 30_000,
   },
 });
