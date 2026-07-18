@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { RecordingSocket } from "../../hooks";
 import { recordingClipFixture } from "@robo-fleet/shared/types/recording-fixtures";
@@ -23,7 +23,7 @@ afterEach(cleanup);
 describe("MediaRecordingPage", () => {
   it("keeps concurrent rover cards independent and sends only relative start paths", () => {
     const socket = new FakeSocket();
-    render(<MediaRecordingPage socket={socket as unknown as RecordingSocket} isConnected isAuthenticated fleetStatus={{ selected_entity: "rover-a", fleet_roster: ["rover-a", "rover-b"], timestamp: 1 }} />);
+    render(<MediaRecordingPage socket={socket as unknown as RecordingSocket} playbackOrigin="http://bridge.test:3030" isConnected isAuthenticated fleetStatus={{ selected_entity: "rover-a", fleet_roster: ["rover-a", "rover-b"], timestamp: 1 }} />);
     expect(screen.getAllByText("rover-a").length).toBeGreaterThan(0);
     expect(screen.getAllByText("rover-b").length).toBeGreaterThan(0);
     fireEvent.click(screen.getAllByRole("button", { name: "START RECORDING" })[0]);
@@ -34,11 +34,32 @@ describe("MediaRecordingPage", () => {
 
   it("only exposes finalized clips to the ticketed player", () => {
     const socket = new FakeSocket();
-    render(<MediaRecordingPage socket={socket as unknown as RecordingSocket} isConnected isAuthenticated fleetStatus={{ selected_entity: "rover-a", fleet_roster: ["rover-a"], timestamp: 1 }} />);
+    render(<MediaRecordingPage socket={socket as unknown as RecordingSocket} playbackOrigin="http://bridge.test:3030" isConnected isAuthenticated fleetStatus={{ selected_entity: "rover-a", fleet_roster: ["rover-a"], timestamp: 1 }} />);
     const listRequest = socket.emitted.find(([event]) => event === "recording_clip_list")?.[1] as { request_id: string };
     act(() => socket.dispatch("recording_clip_list_result", { protocol_version: 1, request_id: listRequest.request_id, accepted: true, clips: [recordingClipFixture], reason_code: null, detail: null }));
     fireEvent.click(screen.getByText(recordingClipFixture.relative_path));
     expect(socket.emitted.some(([event]) => event === "recording_playback_ticket")).toBe(true);
     expect(screen.queryByTestId("recording-playback-video")).toBeNull();
+  });
+
+  it("waits for an explicit retry after a playback media error", async () => {
+    const socket = new FakeSocket();
+    render(<MediaRecordingPage socket={socket as unknown as RecordingSocket} playbackOrigin="http://bridge.test:3030" isConnected isAuthenticated fleetStatus={{ selected_entity: "rover-a", fleet_roster: ["rover-a"], timestamp: 1 }} />);
+    const listRequest = socket.emitted.find(([event]) => event === "recording_clip_list")?.[1] as { request_id: string };
+    act(() => socket.dispatch("recording_clip_list_result", { protocol_version: 1, request_id: listRequest.request_id, accepted: true, clips: [recordingClipFixture], reason_code: null, detail: null }));
+    fireEvent.click(screen.getByText(recordingClipFixture.relative_path));
+    const playbackRequest = socket.emitted.find(([event]) => event === "recording_playback_ticket")?.[1] as { request_id: string };
+    await act(async () => {
+      socket.dispatch("recording_playback_ticket_result", { protocol_version: 1, request_id: playbackRequest.request_id, accepted: true, recording_id: recordingClipFixture.recording_id, ticket: "secret", url: "/recordings/playback/secret", expires_at_ms: Date.now() + 60_000 });
+      await Promise.resolve();
+    });
+
+    fireEvent.error(screen.getByTestId("recording-playback-video"));
+
+    await waitFor(() => expect(screen.getByText("playback ticket expired or media is unavailable")).toBeTruthy());
+    expect(socket.emitted.filter(([event]) => event === "recording_playback_ticket")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "REQUEST PLAYBACK" }));
+    expect(socket.emitted.filter(([event]) => event === "recording_playback_ticket")).toHaveLength(2);
   });
 });

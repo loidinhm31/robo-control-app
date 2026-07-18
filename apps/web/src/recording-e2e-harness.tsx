@@ -69,5 +69,5 @@ export function RecordingE2EHarness() {
     socket.dispatch("recording_session_status", statusFor("rover-b", ROVER_B_RECORDING_ID, ROVER_B_REQUEST_ID, "recording"));
   }, [socket]);
   const fleetStatus: FleetStatus = { selected_entity: "rover-a", fleet_roster: ["rover-a", "rover-b"], timestamp: 1_720_000_000_000 };
-  return <MediaRecordingPage socket={socket as unknown as RecordingSocket} isConnected isAuthenticated fleetStatus={fleetStatus} />;
+  return <MediaRecordingPage socket={socket as unknown as RecordingSocket} playbackOrigin="http://localhost:3030" isConnected isAuthenticated fleetStatus={fleetStatus} />;
 }

@@ -408,6 +408,21 @@ describe("CameraViewer scheduler-owned camera power", () => {
   });
 });
 
+describe("CameraViewer legacy camera power", () => {
+  it("stops the active stream before stopping the camera", () => {
+    const fixture = socketFixture();
+    render(<CameraViewer isConnected socket={fixture.socket} />);
+
+    fireEvent.click(screen.getByTestId("camera-stream-toggle"));
+    fireEvent.click(screen.getByTestId("camera-power-toggle"));
+
+    expect(fixture.emit.mock.calls.slice(-2)).toEqual([
+      ["stream_control", { command: "stop", video_enabled: false, target_fps: 15 }],
+      ["camera_control", { command: "stop" }],
+    ]);
+  });
+});
+
 describe("CameraViewer scheduler-owned audio power", () => {
   it("keeps camera and audio actual ON regardless of report order", () => {
     const fixture = socketFixture();
