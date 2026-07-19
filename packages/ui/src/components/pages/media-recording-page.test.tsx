@@ -66,19 +66,37 @@ describe("MediaRecordingPage", () => {
     expect(socket.emitted.filter(([event]) => event === "recording_playback_ticket")).toHaveLength(2);
   });
 
-  it("requires permanent-delete confirmation before sending a clip delete", () => {
+  it("requires Radix confirmation before sending a clip delete", async () => {
     const socket = new FakeSocket();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
     render(<MediaRecordingPage socket={socket as unknown as RecordingSocket} playbackOrigin="http://bridge.test:3030" isConnected isAuthenticated fleetStatus={{ selected_entity: "rover-a", fleet_roster: ["rover-a"], timestamp: 1 }} />);
     const listRequest = socket.emitted.find(([event]) => event === "recording_clip_list")?.[1] as { request_id: string };
     act(() => socket.dispatch("recording_clip_list_result", { protocol_version: 1, request_id: listRequest.request_id, accepted: true, clips: [recordingClipFixture], reason_code: null, detail: null }));
 
     const deleteButton = screen.getByRole("button", { name: `Delete recording ${recordingClipFixture.relative_path}` });
     fireEvent.click(deleteButton);
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    expect(screen.getByText("Delete recording?")).toBeTruthy();
+    expect(screen.getByText(`Delete ${recordingClipFixture.relative_path} permanently? This cannot be undone.`)).toBeTruthy();
+    expect(socket.emitted.some(([event]) => event === "recording_delete")).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(deleteButton));
     expect(socket.emitted.some(([event]) => event === "recording_delete")).toBe(false);
 
     fireEvent.click(deleteButton);
-    expect(confirm).toHaveBeenCalledWith(`Delete ${recordingClipFixture.relative_path} permanently? This cannot be undone.`);
-    expect(socket.emitted.some(([event, payload]) => event === "recording_delete" && (payload as { recording_id?: string }).recording_id === recordingClipFixture.recording_id)).toBe(true);
+    fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(socket.emitted.some(([event]) => event === "recording_delete")).toBe(false);
+
+    fireEvent.click(deleteButton);
+    fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
+    const deleteRequests = socket.emitted.filter(([event]) => event === "recording_delete");
+    expect(deleteRequests).toHaveLength(1);
+    expect(deleteRequests[0]?.[1]).toMatchObject({
+      protocol_version: 1,
+      request_id: expect.any(String),
+      recording_id: recordingClipFixture.recording_id,
+    });
   });
 });

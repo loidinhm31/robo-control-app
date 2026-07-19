@@ -4,3 +4,4 @@ export { AccordionTrigger, CollapsibleBody, type AccordionTriggerProps, type Col
 export { InputWithAction, type InputWithActionProps } from "./InputWithAction";
 export { StatPanel, type StatPanelProps } from "./StatPanel";
 export { ToggleControl, type ToggleControlProps } from "./ToggleControl";
+export { ConfirmationDialog, type ConfirmationDialogProps } from "./ConfirmationDialog";

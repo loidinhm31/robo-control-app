@@ -25,6 +25,10 @@ function clipFor(entityId: string, recordingId: string): RecordingClip {
 class RecordingE2ESocket {
   connected = true;
   private readonly listeners = new Map<string, Set<Listener>>();
+  private clips: RecordingClip[] = [
+    clipFor("rover-a", recordingClipFixture.recording_id),
+    clipFor("rover-b", ROVER_B_RECORDING_ID),
+  ];
 
   on(event: string, listener: Listener): this {
     const listeners = this.listeners.get(event) ?? new Set<Listener>();
@@ -42,7 +46,7 @@ class RecordingE2ESocket {
     const payload = args[0];
     if (event === "recording_clip_list") {
       const request = payload as { request_id: string };
-      queueMicrotask(() => this.dispatch("recording_clip_list_result", { protocol_version: 1, request_id: request.request_id, accepted: true, clips: [clipFor("rover-a", recordingClipFixture.recording_id), clipFor("rover-b", ROVER_B_RECORDING_ID)], reason_code: null, detail: null }));
+      queueMicrotask(() => this.dispatch("recording_clip_list_result", { protocol_version: 1, request_id: request.request_id, accepted: true, clips: this.clips, reason_code: null, detail: null }));
     }
     if (event === "recording_session_command") {
       const command = payload as RecordingSessionCommand;
@@ -54,6 +58,12 @@ class RecordingE2ESocket {
       const request = payload as { request_id: string; recording_id: string };
       const result: RecordingPlaybackTicketResult = { protocol_version: 1, request_id: request.request_id, recording_id: request.recording_id, ticket: "e2e-ticket", url: "/recordings/playback/e2e-ticket", expires_at_ms: Date.now() + 60_000 };
       queueMicrotask(() => this.dispatch("recording_playback_ticket_result", result));
+    }
+    if (event === "recording_delete") {
+      const request = payload as { request_id: string; recording_id: string };
+      const accepted = this.clips.some((clip) => clip.recording_id === request.recording_id);
+      if (accepted) this.clips = this.clips.filter((clip) => clip.recording_id !== request.recording_id);
+      queueMicrotask(() => this.dispatch("recording_delete_result", { protocol_version: 1, request_id: request.request_id, recording_id: request.recording_id, accepted, reason_code: null, detail: null }));
     }
     return true;
   }

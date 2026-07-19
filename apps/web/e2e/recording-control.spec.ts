@@ -20,6 +20,21 @@ test.describe("recording control @recording", () => {
     await expect(page.getByRole("button", { name: /REQUEST PLAYBACK|REFRESH TICKET/ })).toBeVisible();
   });
 
+  test("requires confirmation before deleting a finalized clip", async ({ page }) => {
+    await openRecordingPage(page);
+    await page.getByRole("button", { name: "Delete recording rover-a/clip.mp4" }).click();
+    await expect(page.getByRole("alertdialog")).toBeVisible();
+    await expect(page.getByText("Delete rover-a/clip.mp4 permanently? This cannot be undone.")).toBeVisible();
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Delete recording rover-a/clip.mp4" })).toBeFocused();
+    await expect(page.getByText("rover-a/clip.mp4", { exact: true })).toBeVisible();
+
+    await page.getByRole("button", { name: "Delete recording rover-a/clip.mp4" }).click();
+    await page.getByRole("button", { name: "Delete permanently" }).click();
+    await expect(page.getByText("rover-a/clip.mp4", { exact: true })).toHaveCount(0);
+  });
+
   test("fits the recording workflow on a mobile viewport", async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 667 });
     await openRecordingPage(page);
