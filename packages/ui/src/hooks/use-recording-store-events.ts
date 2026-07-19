@@ -15,6 +15,7 @@ import {
 } from "./recording-store-types";
 
 interface RecordingStoreEventsOptions {
+  enabled: boolean;
   socket: RecordingSocket | null;
   isAuthenticated: boolean;
   runtime: RecordingStoreRuntime;
@@ -24,8 +25,9 @@ interface RecordingStoreEventsOptions {
   scheduleTicketExpiry: (recordingId: string, expiresAtMs: number) => void;
 }
 
-export function useRecordingStoreEvents({ socket, isAuthenticated, runtime, setState, requestClipList, clearPending, scheduleTicketExpiry }: RecordingStoreEventsOptions) {
+export function useRecordingStoreEvents({ enabled, socket, isAuthenticated, runtime, setState, requestClipList, clearPending, scheduleTicketExpiry }: RecordingStoreEventsOptions) {
   useEffect(() => {
+    if (!enabled) return;
     if (!socket) {
       clearRecordingRuntime(runtime, "recording socket unavailable");
       setState(resetMediaState());
@@ -72,6 +74,21 @@ export function useRecordingStoreEvents({ socket, isAuthenticated, runtime, setS
       else resolver.reject(new Error(resultError(result)));
     };
 
+    const handleDeleteResult = (result: import("@robo-fleet/shared/types").RecordingDeleteResult) => {
+      clearPending(result.request_id);
+      if (result.accepted && result.recording_id) {
+        const deletedRecordingId = result.recording_id;
+        setState((current) => {
+          const tickets = new Map(current.tickets);
+          tickets.delete(deletedRecordingId);
+          return { ...current, clips: current.clips.filter((clip) => clip.recording_id !== deletedRecordingId), tickets, deleteError: null, deletedRecordingId };
+        });
+        requestClipList(runtime.latestClipFilter);
+      } else {
+        setState((current) => ({ ...current, deleteError: resultError(result) }));
+      }
+    };
+
     const handleConnect = () => {
       if (!isAuthenticated) return;
       clearRecordingRuntime(runtime, "recording socket reconnected");
@@ -88,6 +105,7 @@ export function useRecordingStoreEvents({ socket, isAuthenticated, runtime, setS
     socket.on("recording_session_command_result", handleCommandResult);
     socket.on("recording_clip_list_result", handleClipResult);
     socket.on("recording_playback_ticket_result", handleTicketResult);
+    socket.on("recording_delete_result", handleDeleteResult);
     socket.on("connect", handleConnect);
     socket.on("disconnect", handleDisconnect);
     if (socket.connected && isAuthenticated) requestClipList();
@@ -97,15 +115,17 @@ export function useRecordingStoreEvents({ socket, isAuthenticated, runtime, setS
       socket.off("recording_session_command_result", handleCommandResult);
       socket.off("recording_clip_list_result", handleClipResult);
       socket.off("recording_playback_ticket_result", handleTicketResult);
+      socket.off("recording_delete_result", handleDeleteResult);
       socket.off("connect", handleConnect);
       socket.off("disconnect", handleDisconnect);
       clearRecordingRuntime(runtime, "recording store cleaned up");
     };
-  }, [clearPending, isAuthenticated, requestClipList, runtime, scheduleTicketExpiry, setState, socket]);
+  }, [clearPending, enabled, isAuthenticated, requestClipList, runtime, scheduleTicketExpiry, setState, socket]);
 
   useEffect(() => {
+    if (!enabled) return;
     if (isAuthenticated) return;
     clearRecordingRuntime(runtime, "authentication session ended");
     setState(resetMediaState());
-  }, [isAuthenticated, runtime, setState]);
+  }, [enabled, isAuthenticated, runtime, setState]);
 }

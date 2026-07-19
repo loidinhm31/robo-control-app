@@ -1,4 +1,4 @@
-import { RefreshCw, Video } from "lucide-react";
+import { RefreshCw, Trash2, Video, LoaderCircle } from "lucide-react";
 import type { RecordingClip } from "@robo-fleet/shared/types";
 
 interface RecordingClipBrowserProps {
@@ -11,6 +11,8 @@ interface RecordingClipBrowserProps {
   onFilterChange: (entityId: string) => void;
   onRefresh: () => void;
   onSelect: (clip: RecordingClip) => void;
+  onDelete: (clip: RecordingClip) => void;
+  deletingRecordingId: string | null;
 }
 
 function formatDuration(durationMs: number): string {
@@ -33,6 +35,8 @@ export function RecordingClipBrowser({
   onFilterChange,
   onRefresh,
   onSelect,
+  onDelete,
+  deletingRecordingId,
 }: RecordingClipBrowserProps) {
   return (
     <section className="glass-card rounded-lg border-l-4 border-syntax-purple p-4" aria-labelledby="recording-clips-heading">
@@ -52,10 +56,17 @@ export function RecordingClipBrowser({
       {error && <p className="mt-3 text-xs text-syntax-red" role="alert">{error}</p>}
       {loading ? <p className="py-10 text-center font-mono text-xs text-slate-500">{"// loading clips..."}</p> : clips.length === 0 ? <p className="py-10 text-center font-mono text-xs text-slate-500">{"// no finalized clips"}</p> : (
         <div className="mt-4 space-y-2">
-          {clips.map((clip) => <button key={clip.recording_id} type="button" onClick={() => onSelect(clip)} className={`w-full rounded border p-3 text-left transition-colors hover:border-syntax-cyan/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-syntax-cyan ${selectedClipId === clip.recording_id ? "border-syntax-cyan bg-slate-900" : "border-slate-700 bg-slate-950/50"}`}>
-            <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs"><span className="truncate text-slate-100">{clip.relative_path}</span><span className="text-syntax-green">[FINALIZED]</span></div>
-            <div className="mt-2 grid grid-cols-2 gap-2 font-mono text-[11px] text-slate-500 sm:grid-cols-4"><span>{clip.entity_id}</span><span>{formatDuration(clip.duration_ms)}</span><span>{formatBytes(clip.bytes_written)}</span><span>{clip.video_codec}/{clip.audio_codec}</span></div>
-          </button>)}
+          {clips.map((clip) => <article key={clip.recording_id} className={`w-full rounded border p-3 transition-colors ${selectedClipId === clip.recording_id ? "border-syntax-cyan bg-slate-900" : "border-slate-700 bg-slate-950/50"}`}>
+            <button type="button" onClick={() => onSelect(clip)} className="w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-syntax-cyan" aria-label={`Select recording ${clip.relative_path}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs"><span className="truncate text-slate-100">{clip.relative_path}</span><span className="text-syntax-green">[FINALIZED]</span></div>
+              <div className="mt-2 grid grid-cols-2 gap-2 font-mono text-[11px] text-slate-500 sm:grid-cols-4"><span>{clip.entity_id}</span><span>{formatDuration(clip.duration_ms)}</span><span>{formatBytes(clip.bytes_written)}</span><span>{clip.video_codec}/{clip.audio_codec}</span></div>
+            </button>
+            <div className="mt-3 flex gap-2">
+              <button type="button" onClick={() => onDelete(clip)} disabled={deletingRecordingId !== null} className="btn-destructive min-h-11 px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-syntax-red" aria-label={`Delete recording ${clip.relative_path}`}>
+                {deletingRecordingId === clip.recording_id ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Trash2 className="h-4 w-4" aria-hidden="true" />}
+              </button>
+            </div>
+          </article>)}
         </div>
       )}
     </section>

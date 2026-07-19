@@ -16,8 +16,8 @@ test.describe("recording control @recording", () => {
     await expect(page.getByText("rover-b/clip.mp4", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "START RECORDING" }).first().click();
     await expect(page.getByRole("button", { name: "STOP RECORDING" })).toHaveCount(2);
-    await page.getByText("rover-a/clip.mp4", { exact: true }).click();
-    await expect(page.getByTestId("recording-playback-video")).toBeVisible();
+    await page.getByRole("button", { name: "Select recording rover-a/clip.mp4" }).click();
+    await expect(page.getByRole("button", { name: /REQUEST PLAYBACK|REFRESH TICKET/ })).toBeVisible();
   });
 
   test("fits the recording workflow on a mobile viewport", async ({ page }) => {

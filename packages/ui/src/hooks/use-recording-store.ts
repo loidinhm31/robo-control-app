@@ -18,13 +18,14 @@ export interface UseRecordingStoreResult {
   state: RecordingStoreState;
   startRecording: (entityId: string, relativeDirectory: string) => string | null;
   stopRecording: (recordingId: string, entityId?: string) => string | null;
+  deleteRecording: (recordingId: string) => string | null;
   requestClipList: (filter?: RecordingClipFilter) => string | null;
   requestPlaybackTicket: (recordingId: string) => Promise<import("@robo-fleet/shared/types").RecordingPlaybackTicketResult>;
   clearTicket: (recordingId: string) => void;
   clearError: () => void;
 }
 
-export function useRecordingStore(socket: RecordingSocket | null, isAuthenticated: boolean): UseRecordingStoreResult {
+export function useRecordingStore(socket: RecordingSocket | null, isAuthenticated: boolean, enabled = true): UseRecordingStoreResult {
   const [state, setState] = useState<RecordingStoreState>(EMPTY_STATE);
   const runtime = useRef<RecordingStoreRuntime>(createRecordingStoreRuntime()).current;
 
@@ -46,7 +47,7 @@ export function useRecordingStore(socket: RecordingSocket | null, isAuthenticate
   }, []);
 
   const actions = useRecordingStoreActions({ socket, isAuthenticated, runtime, setState, clearPending, markPending });
-  useRecordingStoreEvents({ socket, isAuthenticated, runtime, setState, requestClipList: actions.requestClipList, clearPending, scheduleTicketExpiry: actions.scheduleTicketExpiry });
+  useRecordingStoreEvents({ enabled, socket, isAuthenticated, runtime, setState, requestClipList: actions.requestClipList, clearPending, scheduleTicketExpiry: actions.scheduleTicketExpiry });
 
-  return { state, startRecording: actions.startRecording, stopRecording: actions.stopRecording, requestClipList: actions.requestClipList, requestPlaybackTicket: actions.requestPlaybackTicket, clearTicket: actions.clearTicket, clearError: actions.clearError };
+  return { state, startRecording: actions.startRecording, stopRecording: actions.stopRecording, deleteRecording: actions.deleteRecording, requestClipList: actions.requestClipList, requestPlaybackTicket: actions.requestPlaybackTicket, clearTicket: actions.clearTicket, clearError: actions.clearError };
 }

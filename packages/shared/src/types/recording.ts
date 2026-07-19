@@ -19,7 +19,25 @@ export type RecordingReasonCode =
   | "encoder_failed"
   | "resource_limit"
   | "not_found"
-  | "internal";
+  | "internal"
+  | "active_recording"
+  | "partial_recording"
+  | "delete_failed";
+
+export interface RecordingDeleteRequest {
+  protocol_version: typeof RECORDING_PROTOCOL_VERSION;
+  request_id: string;
+  recording_id: string;
+}
+
+export interface RecordingDeleteResult {
+  protocol_version: typeof RECORDING_PROTOCOL_VERSION;
+  request_id: string;
+  accepted: boolean;
+  recording_id?: string;
+  reason_code?: RecordingReasonCode;
+  detail?: string;
+}
 
 export interface RecordingSessionStartAction {
   action: "start";

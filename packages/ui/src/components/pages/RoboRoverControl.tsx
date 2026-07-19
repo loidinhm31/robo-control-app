@@ -67,6 +67,7 @@ import { IconBadge } from "../atoms";
 import { CollapsibleSection } from "../molecules";
 import { FleetSelector, JointControlPanel, ServerSettings, type SocketAuth } from "../organisms";
 import { detectMixedContent } from "../../utils/url-validation";
+import { isRecordingSessionActive, useRecordingStore } from "../../hooks";
 
 const THROTTLE_DELAY = 100; // ms between updates
 const MAX_TRANSCRIPTION_HISTORY = 20;
@@ -187,6 +188,7 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
   const [authError, setAuthError] = useState<string | null>(null);
   const [sessionActive, setSessionActive] = useState(false);
   const [activeSocket, setActiveSocket] = useState<RoboFleetSocket | null>(null);
+  const recordingStore = useRecordingStore(activeSocket, sessionActive);
 
   const socketRef = useRef<RoboFleetSocket | null>(null);
   const selectedEntityIdRef = useRef<string | null>(null);
@@ -779,6 +781,8 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
     };
   }, []);
 
+  const activeRecordingCount = [...recordingStore.state.statuses.values()].filter(isRecordingSessionActive).length;
+
   return (
     <div className="min-h-screen gradient-bg relative scanline-effect">
       <div className="relative z-10 max-w-7xl mx-auto">
@@ -875,7 +879,7 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
           </div>
           <nav className="mt-3 flex gap-1 border-t border-slate-800 pt-2" aria-label="Application view">
             <button type="button" onClick={() => setActiveView("control")} aria-pressed={activeView === "control"} className={`min-h-11 rounded px-3 py-2 font-mono text-xs transition-colors ${activeView === "control" ? "border border-syntax-cyan/60 bg-slate-900 text-syntax-cyan" : "text-slate-500 hover:text-slate-200"}`} data-testid="control-view-tab">CONTROL</button>
-            <button type="button" onClick={() => setActiveView("recordings")} aria-pressed={activeView === "recordings"} className={`min-h-11 rounded px-3 py-2 font-mono text-xs transition-colors ${activeView === "recordings" ? "border border-syntax-cyan/60 bg-slate-900 text-syntax-cyan" : "text-slate-500 hover:text-slate-200"}`} data-testid="recordings-view-tab">RECORDINGS</button>
+            <button type="button" onClick={() => setActiveView("recordings")} aria-pressed={activeView === "recordings"} aria-label={`Recordings${activeRecordingCount ? `, ${activeRecordingCount} active` : ""}`} className={`min-h-11 rounded px-3 py-2 font-mono text-xs transition-colors ${activeView === "recordings" ? "border border-syntax-cyan/60 bg-slate-900 text-syntax-cyan" : "text-slate-500 hover:text-slate-200"}`} data-testid="recordings-view-tab">RECORDINGS{activeRecordingCount > 0 ? <span aria-hidden="true" className="ml-2 rounded-full bg-red-500/20 px-1.5 py-0.5 text-red-300">{activeRecordingCount}</span> : null}</button>
           </nav>
         </div>
 
@@ -895,6 +899,7 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
               isConnected={connection.isConnected}
               isAuthenticated={sessionActive}
               fleetStatus={fleetStatus}
+              recordingStore={recordingStore}
             />
           ) : (
             <>
@@ -961,6 +966,9 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
                 isConnected={connection.isConnected}
                 socket={activeSocket}
                 onClose={() => setShowCamera(false)}
+                isAuthenticated={sessionActive}
+                recordingEntityId={fleetStatus?.selected_entity ?? null}
+                recordingStore={recordingStore}
               />
             )}
           </div>

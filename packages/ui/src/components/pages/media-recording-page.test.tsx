@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RecordingSocket } from "../../hooks";
 import { recordingClipFixture } from "@robo-fleet/shared/types/recording-fixtures";
 import { MediaRecordingPage } from "./media-recording-page";
@@ -18,7 +18,10 @@ class FakeSocket {
   dispatch(event: string, ...args: unknown[]): void { for (const handler of this.handlers.get(event) ?? []) handler(...args); }
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe("MediaRecordingPage", () => {
   it("keeps concurrent rover cards independent and sends only relative start paths", () => {
@@ -61,5 +64,21 @@ describe("MediaRecordingPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "REQUEST PLAYBACK" }));
     expect(socket.emitted.filter(([event]) => event === "recording_playback_ticket")).toHaveLength(2);
+  });
+
+  it("requires permanent-delete confirmation before sending a clip delete", () => {
+    const socket = new FakeSocket();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    render(<MediaRecordingPage socket={socket as unknown as RecordingSocket} playbackOrigin="http://bridge.test:3030" isConnected isAuthenticated fleetStatus={{ selected_entity: "rover-a", fleet_roster: ["rover-a"], timestamp: 1 }} />);
+    const listRequest = socket.emitted.find(([event]) => event === "recording_clip_list")?.[1] as { request_id: string };
+    act(() => socket.dispatch("recording_clip_list_result", { protocol_version: 1, request_id: listRequest.request_id, accepted: true, clips: [recordingClipFixture], reason_code: null, detail: null }));
+
+    const deleteButton = screen.getByRole("button", { name: `Delete recording ${recordingClipFixture.relative_path}` });
+    fireEvent.click(deleteButton);
+    expect(socket.emitted.some(([event]) => event === "recording_delete")).toBe(false);
+
+    fireEvent.click(deleteButton);
+    expect(confirm).toHaveBeenCalledWith(`Delete ${recordingClipFixture.relative_path} permanently? This cannot be undone.`);
+    expect(socket.emitted.some(([event, payload]) => event === "recording_delete" && (payload as { recording_id?: string }).recording_id === recordingClipFixture.recording_id)).toBe(true);
   });
 });

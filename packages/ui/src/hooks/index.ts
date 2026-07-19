@@ -54,3 +54,4 @@ export {
 } from "./use-recording-store";
 
 export { useRecordingElapsed } from "./use-recording-elapsed";
+export { isRecordingSessionActive, selectRecordingStatusForEntity } from "./recording-store-types";

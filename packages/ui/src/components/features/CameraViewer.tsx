@@ -2,6 +2,8 @@ import {useCallback, useEffect, useRef, useState} from "react";
 import {
   Activity,
   Camera,
+  Circle,
+  CircleStop,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -26,8 +28,7 @@ import {getClassColor} from "@robo-fleet/shared/constants";
 import {
   shouldResetVideoStats,
 } from "../../lib";
-import {useAudioStream} from "../../hooks";
-import {useSchedulerDeviceOverrides} from "./use-scheduler-device-overrides";
+import {isRecordingSessionActive, selectRecordingStatusForEntity, useAudioStream, useRecordingElapsed, type UseRecordingStoreResult} from "../../hooks";
 
 type ViewMode = "camera" | "camera_with_detections" | "detections_only";
 type RoboFleetSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
@@ -65,7 +66,9 @@ interface CameraViewerProps {
   socket: RoboFleetSocket | null;
   onClose?: () => void;
   isAuthenticated?: boolean;
-  selectedEntityId?: string | null;
+  /** Entity whose shared recording session is controlled by this viewer. */
+  recordingEntityId?: string | null;
+  recordingStore?: UseRecordingStoreResult;
 }
 
 export const CameraViewer: React.FC<CameraViewerProps> = ({
@@ -73,7 +76,8 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
   socket,
   onClose,
   isAuthenticated = true,
-  selectedEntityId,
+  recordingEntityId,
+  recordingStore,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imgRef = useRef<HTMLImageElement>(new Image());
@@ -138,18 +142,21 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
     enabled: streamEnabled && audioEnabled,
     debugEnabled: audioDebugEnabled,
   });
-  const schedulerMode = selectedEntityId !== undefined;
-  const schedulerOverrides = useSchedulerDeviceOverrides({
-    socket,
-    selectedEntityId: selectedEntityId ?? null,
-    isAuthenticated,
-  });
-  const effectiveCameraEnabled = schedulerMode && schedulerOverrides.camera.actual !== null
-    ? schedulerOverrides.camera.actual
-    : cameraEnabled;
-  const effectiveAudioEnabled = schedulerMode && schedulerOverrides.audio.actual !== null
-    ? schedulerOverrides.audio.actual
-    : audioEnabled;
+  const effectiveCameraEnabled = cameraEnabled;
+  const effectiveAudioEnabled = audioEnabled;
+  const recordingStatus = recordingEntityId ? selectRecordingStatusForEntity(recordingStore?.state.statuses.values() ?? [], recordingEntityId) : undefined;
+  const recordingActive = recordingStatus ? isRecordingSessionActive(recordingStatus) : false;
+  const recordingTransition = recordingStatus?.state === "starting" || recordingStatus?.state === "stopping" || Boolean(recordingStore?.state.pendingSessions.get(recordingEntityId ?? ""));
+  const recordingElapsed = useRecordingElapsed(recordingStatus);
+  const formatRecordingElapsed = (durationMs: number) => {
+    const seconds = Math.floor(Math.max(0, durationMs) / 1000);
+    return `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${(seconds % 60).toString().padStart(2, "0")}`;
+  };
+  const toggleRecording = () => {
+    if (!recordingStore || !recordingEntityId || !isAuthenticated || !isConnected) return;
+    if (recordingActive && recordingStatus?.recording_id) recordingStore.stopRecording(recordingStatus.recording_id, recordingEntityId);
+    else if (!recordingActive) recordingStore.startRecording(recordingEntityId, "manual");
+  };
 
   const revokeActiveObjectUrl = () => {
     if (activeObjectUrlRef.current) {
@@ -245,13 +252,18 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
   }, [socket, streamEnabled]);
 
   useEffect(() => {
-    if (!socket || !schedulerMode || !isConnected) return;
-    socket.emit("stream_control", {
-      command: "start",
-      video_enabled: true,
-      target_fps: 15,
-    });
-    streamDemandActiveRef.current = true;
+    if (!socket || !isConnected) return;
+
+    if (!streamDemandActiveRef.current) {
+      socket.emit("stream_control", {
+        command: "start",
+        video_enabled: true,
+        target_fps: 15,
+      });
+      streamDemandActiveRef.current = true;
+    }
+    setStreamEnabled(true);
+
     return () => {
       if (!streamDemandActiveRef.current) return;
       socket.emit("stream_control", {
@@ -261,7 +273,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
       });
       streamDemandActiveRef.current = false;
     };
-  }, [isConnected, schedulerMode, selectedEntityId, socket]);
+  }, [isConnected, socket]);
 
   useEffect(() => {
     const syncVideoStats = () => {
@@ -690,10 +702,6 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
     if (!socket) return;
 
     const newState = !effectiveAudioEnabled;
-    if (schedulerMode) {
-      schedulerOverrides.requestAudioOverride(newState);
-      return;
-    }
     if (newState && streamEnabled) void activateAudio();
     if (!newState) resetAudio();
     setAudioEnabled(newState);
@@ -709,10 +717,6 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
     if (!socket) return;
 
     const newState = !effectiveCameraEnabled;
-    if (schedulerMode) {
-      schedulerOverrides.requestCameraOverride(newState);
-      return;
-    }
     setCameraEnabled(newState);
 
     if (!newState) {
@@ -879,17 +883,27 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
                   {streamEnabled ? <Eye className="w-5 h-5" /> : <EyeOff className="w-5 h-5" />}
                 </button>
 
+                {recordingStore && recordingEntityId && (
+                  <button
+                    type="button"
+                    onClick={toggleRecording}
+                    disabled={!isConnected || !socket || !isAuthenticated || recordingTransition}
+                    aria-label={recordingActive ? `Stop recording for ${recordingEntityId}` : `Start recording for ${recordingEntityId}`}
+                    aria-busy={recordingTransition}
+                    data-testid="camera-record-toggle"
+                    className={`relative p-2 rounded-lg backdrop-blur-md transition border ${recordingActive ? "border-red-400/70 bg-red-500/20 hover:bg-red-500/30" : "border-white/10 bg-white/10 hover:bg-white/20"} disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400`}
+                    title={recordingActive ? "Stop recording" : "Start recording"}
+                  >
+                    {recordingTransition ? <Circle className="w-5 h-5 animate-spin text-red-300" aria-hidden="true" /> : recordingActive ? <CircleStop className="w-5 h-5 text-red-300" aria-hidden="true" /> : <Circle className="w-5 h-5 text-red-300" aria-hidden="true" />}
+                  </button>
+                )}
+
                 <button
                     onClick={toggleCamera}
                     className="p-2 bg-white/10 hover:bg-white/20 rounded-lg backdrop-blur-md transition"
-                    title={schedulerMode && !isAuthenticated
-                      ? "Sign in to control recording"
-                      : schedulerOverrides.camera.error ?? (schedulerMode
-                        ? `${effectiveCameraEnabled ? "Temporarily turn camera off" : "Temporarily turn camera on"} (hardware: ${effectiveCameraEnabled ? "on" : "off"})`
-                        : (effectiveCameraEnabled ? "Turn Camera Off" : "Turn Camera On"))}
-                    aria-label={schedulerMode ? `Temporarily turn camera ${effectiveCameraEnabled ? "off" : "on"}` : (effectiveCameraEnabled ? "Turn camera off" : "Turn camera on")}
-                    aria-busy={schedulerMode ? schedulerOverrides.camera.pending : undefined}
-                    disabled={!isConnected || (schedulerMode && (!isAuthenticated || schedulerOverrides.camera.pending))}
+                    title={effectiveCameraEnabled ? "Turn Camera Off" : "Turn Camera On"}
+                    aria-label={effectiveCameraEnabled ? "Turn camera off" : "Turn camera on"}
+                    disabled={!isConnected || !socket}
                     data-testid="camera-power-toggle"
                 >
                   <Power className={`w-5 h-5 ${!effectiveCameraEnabled ? "text-red-400" : "text-green-400"}`} />
@@ -907,14 +921,9 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
                 <button
                     onClick={toggleAudio}
                     className="p-2 bg-white/10 hover:bg-white/20 rounded-lg backdrop-blur-md transition"
-                    title={schedulerMode && !isAuthenticated
-                      ? "Sign in to control recording"
-                      : schedulerOverrides.audio.error ?? (schedulerMode
-                        ? `${effectiveAudioEnabled ? "Temporarily turn audio off" : "Temporarily turn audio on"} (hardware: ${effectiveAudioEnabled ? "on" : "off"})`
-                        : (effectiveAudioEnabled ? "Turn Audio Off" : "Turn Audio On"))}
-                    aria-label={schedulerMode ? `Temporarily turn audio ${effectiveAudioEnabled ? "off" : "on"}` : (effectiveAudioEnabled ? "Turn audio off" : "Turn audio on")}
-                    aria-busy={schedulerMode ? schedulerOverrides.audio.pending : undefined}
-                    disabled={!isConnected || (schedulerMode && (!isAuthenticated || schedulerOverrides.audio.pending))}
+                    title={effectiveAudioEnabled ? "Turn Audio Off" : "Turn Audio On"}
+                    aria-label={effectiveAudioEnabled ? "Turn audio off" : "Turn audio on"}
+                    disabled={!isConnected || !socket}
                     data-testid="audio-power-toggle"
                 >
                   {effectiveAudioEnabled ? <Volume2 className="w-5 h-5 text-green-400" /> : <VolumeX className="w-5 h-5 text-red-400" />}
@@ -1015,6 +1024,12 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
                 )}
               </div>
             </div>
+        )}
+
+        {recordingActive && recordingStatus && (
+          <div className="absolute top-4 left-4 rounded-full border border-red-400/70 bg-red-950/80 px-3 py-1.5 font-mono text-xs font-bold text-red-200 shadow-lg" role="status" aria-label={`Recording ${formatRecordingElapsed(recordingElapsed)} elapsed`} data-testid="camera-recording-indicator">
+            <span className="mr-2 inline-block h-2 w-2 rounded-full bg-red-400 motion-safe:animate-pulse" aria-hidden="true" />REC {formatRecordingElapsed(recordingElapsed)}
+          </div>
         )}
 
         {/* Stats overlay */}

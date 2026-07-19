@@ -104,6 +104,8 @@ export type {
   RecordingClip,
   RecordingClipQuery,
   RecordingClipQueryResult,
+  RecordingDeleteRequest,
+  RecordingDeleteResult,
   RecordingReasonCode,
   RecordingSessionAction,
   RecordingSessionCommand,
