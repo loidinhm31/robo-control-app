@@ -8,6 +8,7 @@ import {
   RecordingSessionControl,
   recordingDirectoryError,
 } from "../features";
+import { ConfirmationDialog } from "../molecules";
 import { selectRecordingStatusForEntity, useRecordingStore, type UseRecordingStoreResult } from "../../hooks";
 
 type RecordingPageSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
@@ -29,7 +30,9 @@ export function MediaRecordingPage({ socket, playbackOrigin, isConnected, isAuth
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [playbackTick, setPlaybackTick] = useState(0);
   const [deletingRecordingId, setDeletingRecordingId] = useState<string | null>(null);
+  const [pendingDeleteClip, setPendingDeleteClip] = useState<RecordingClip | null>(null);
   const playbackFailureRecordingIdRef = useRef<string | null>(null);
+  const deleteTriggerRef = useRef<HTMLButtonElement | null>(null);
   const localRecordingStore = useRecordingStore(socket, isAuthenticated, !providedStore);
   const {
     state: recordingState,
@@ -100,8 +103,10 @@ export function MediaRecordingPage({ socket, playbackOrigin, isConnected, isAuth
     stopRecording(recordingId, entityId);
   };
 
-  const handleDelete = (clip: RecordingClip) => {
-    if (!window.confirm(`Delete ${clip.relative_path} permanently? This cannot be undone.`)) return;
+  const handleDelete = () => {
+    if (!pendingDeleteClip) return;
+    const clip = pendingDeleteClip;
+    setPendingDeleteClip(null);
     if (deleteRecording(clip.recording_id)) setDeletingRecordingId(clip.recording_id);
   };
 
@@ -122,9 +127,10 @@ export function MediaRecordingPage({ socket, playbackOrigin, isConnected, isAuth
       <section aria-labelledby="active-recordings-heading"><div className="mb-3 flex items-center justify-between"><h2 id="active-recordings-heading" className="font-mono text-sm font-bold text-syntax-green">active_sessions</h2><span className="font-mono text-xs text-slate-500">{isAuthenticated ? "signed-in" : "sign-in required"}</span></div><div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">{statuses.length === 0 ? <p className="col-span-full rounded border border-slate-700 p-6 text-center font-mono text-xs text-slate-500">{"// no active rovers"}</p> : statuses.map(({ entityId, status }) => <RecordingSessionControl key={entityId} entityId={entityId} status={status} pending={recordingState.pendingSessions.has(entityId)} canStart={Boolean(isConnected && isAuthenticated && selectedEntityId === entityId && !recordingDirectoryError(outputDirectory))} onStart={() => handleStart(entityId)} onStop={() => status?.recording_id && handleStop(status.recording_id, entityId)} />)}</div></section>
       {recordingState.error && <p className="rounded border border-syntax-red/50 bg-syntax-red/10 p-3 font-mono text-xs text-syntax-red" role="alert">{recordingState.error}<button type="button" onClick={clearError} className="ml-3 underline">dismiss</button></p>}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(320px,0.85fr)]">
-        <RecordingClipBrowser clips={visibleClips} roverFilter={roverFilter} roverIds={roverIds} loading={recordingState.clipListState === "loading"} error={recordingState.clipListError ?? recordingState.deleteError} selectedClipId={selectedClip?.recording_id ?? null} deletingRecordingId={deletingRecordingId} onFilterChange={(entityId) => { setRoverFilter(entityId); requestClipList({ entity_id: entityId || null }); }} onRefresh={refreshClips} onSelect={(clip) => { playbackFailureRecordingIdRef.current = null; setSelectedClip(clip); setPlaybackError(null); }} onDelete={handleDelete} />
+        <RecordingClipBrowser clips={visibleClips} roverFilter={roverFilter} roverIds={roverIds} loading={recordingState.clipListState === "loading"} error={recordingState.clipListError ?? recordingState.deleteError} selectedClipId={selectedClip?.recording_id ?? null} deletingRecordingId={deletingRecordingId} onFilterChange={(entityId) => { setRoverFilter(entityId); requestClipList({ entity_id: entityId || null }); }} onRefresh={refreshClips} onSelect={(clip) => { playbackFailureRecordingIdRef.current = null; setSelectedClip(clip); setPlaybackError(null); }} onDelete={(clip, trigger) => { deleteTriggerRef.current = trigger; setPendingDeleteClip(clip); }} />
         <RecordingPlaybackPanel clip={selectedClip} ticket={ticketIsValid ? selectedTicket : null} playbackOrigin={playbackOrigin} loading={playbackLoading} error={playbackError} onRequest={() => { if (selectedClip) { playbackFailureRecordingIdRef.current = null; clearTicket(selectedClip.recording_id); } setPlaybackError(null); setPlaybackTick((value) => value + 1); }} onPlaybackReady={() => setPlaybackError(null)} onPlaybackError={() => { if (selectedClip) { playbackFailureRecordingIdRef.current = selectedClip.recording_id; clearTicket(selectedClip.recording_id); } setPlaybackError("playback ticket expired or media is unavailable"); }} />
       </div>
+      <ConfirmationDialog open={Boolean(pendingDeleteClip)} onOpenChange={(open) => { if (!open) setPendingDeleteClip(null); }} onCloseAutoFocus={(event) => { event.preventDefault(); deleteTriggerRef.current?.focus(); }} title="Delete recording?" description={`Delete ${pendingDeleteClip?.relative_path ?? "this recording"} permanently? This cannot be undone.`} confirmLabel="Delete permanently" onConfirm={handleDelete} />
     </main>
   );
 }

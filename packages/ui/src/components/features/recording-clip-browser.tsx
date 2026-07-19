@@ -11,7 +11,7 @@ interface RecordingClipBrowserProps {
   onFilterChange: (entityId: string) => void;
   onRefresh: () => void;
   onSelect: (clip: RecordingClip) => void;
-  onDelete: (clip: RecordingClip) => void;
+  onDelete: (clip: RecordingClip, trigger: HTMLButtonElement) => void;
   deletingRecordingId: string | null;
 }
 
@@ -62,7 +62,7 @@ export function RecordingClipBrowser({
               <div className="mt-2 grid grid-cols-2 gap-2 font-mono text-[11px] text-slate-500 sm:grid-cols-4"><span>{clip.entity_id}</span><span>{formatDuration(clip.duration_ms)}</span><span>{formatBytes(clip.bytes_written)}</span><span>{clip.video_codec}/{clip.audio_codec}</span></div>
             </button>
             <div className="mt-3 flex gap-2">
-              <button type="button" onClick={() => onDelete(clip)} disabled={deletingRecordingId !== null} className="btn-destructive min-h-11 px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-syntax-red" aria-label={`Delete recording ${clip.relative_path}`}>
+              <button type="button" onClick={(event) => onDelete(clip, event.currentTarget)} disabled={deletingRecordingId !== null} className="btn-destructive min-h-11 px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-syntax-red" aria-label={`Delete recording ${clip.relative_path}`}>
                 {deletingRecordingId === clip.recording_id ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Trash2 className="h-4 w-4" aria-hidden="true" />}
               </button>
             </div>

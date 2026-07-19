@@ -25,6 +25,7 @@
     "./lib": "./src/lib/index.ts"
   },
   "dependencies": {
+    "@radix-ui/react-alert-dialog": "^1.1.15",
     "@radix-ui/react-popover": "^1.1.15",
     "@radix-ui/react-slot": "^1.1.1",
     "@robo-fleet/shared": "workspace:*",
