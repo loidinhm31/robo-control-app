@@ -63,6 +63,20 @@ export function useRecordingStoreActions({ socket, isAuthenticated, runtime, set
     return command.request_id;
   }, [armTimeout, isAuthenticated, markPending, setState, socket]);
 
+  const deleteRecording = useCallback((recordingId: string) => {
+    if (!socket || !isAuthenticated) return null;
+    const requestId = createRecordingRequestId();
+    markPending(requestId);
+    setState((current) => ({ ...current, deleteError: null, deletedRecordingId: null }));
+    socket.emit("recording_delete", {
+      protocol_version: RECORDING_PROTOCOL_VERSION,
+      request_id: requestId,
+      recording_id: recordingId,
+    });
+    armTimeout(requestId, () => setState((current) => ({ ...current, deleteError: "recording delete request timed out" })));
+    return requestId;
+  }, [armTimeout, isAuthenticated, markPending, setState, socket]);
+
   const clearTicket = useCallback((recordingId: string) => {
     const timer = runtime.ticketExpiryTimers.get(recordingId);
     if (timer) clearTimeout(timer);
@@ -96,5 +110,5 @@ export function useRecordingStoreActions({ socket, isAuthenticated, runtime, set
   }, [armTimeout, isAuthenticated, markPending, runtime, socket]);
 
   const clearError = useCallback(() => setState((current) => ({ ...current, error: null, clipListError: null })), [setState]);
-  return { requestClipList, startRecording, stopRecording, requestPlaybackTicket, clearTicket, scheduleTicketExpiry, clearError, resultError };
+  return { requestClipList, startRecording, stopRecording, deleteRecording, requestPlaybackTicket, clearTicket, scheduleTicketExpiry, clearError, resultError };
 }

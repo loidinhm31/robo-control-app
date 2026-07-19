@@ -38,6 +38,8 @@ import type {
 import type {
   RecordingClipQuery,
   RecordingClipQueryResult,
+  RecordingDeleteRequest,
+  RecordingDeleteResult,
   RecordingPlaybackTicketRequest,
   RecordingPlaybackTicketResult,
   RecordingSessionCommand,
@@ -136,6 +138,7 @@ export interface ServerToClientEvents {
   recording_session_status: (status: RecordingSessionStatus) => void;
   recording_clip_list_result: (result: RecordingClipQueryResult) => void;
   recording_playback_ticket_result: (result: RecordingPlaybackTicketResult) => void;
+  recording_delete_result: (result: RecordingDeleteResult) => void;
   recording_status: (status: RecordingStatusSnapshot) => void;
   recording_command_status: (result: RecordingCommandAck | RecordingCommandRejection) => void;
 }
@@ -165,6 +168,7 @@ export interface ClientToServerEvents {
   recording_session_command: (command: RecordingSessionCommand) => void;
   recording_clip_list: (query: RecordingClipQuery) => void;
   recording_playback_ticket: (request: RecordingPlaybackTicketRequest) => void;
+  recording_delete: (request: RecordingDeleteRequest) => void;
   recording_command: (command: { command: SchedulerMediaOverrideCommand }) => void;
 }
 

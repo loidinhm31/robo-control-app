@@ -2,6 +2,7 @@
 
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { recordingClipFixture } from "@robo-fleet/shared/types/recording-fixtures";
 import type { RecordingSocket } from "./use-recording-store";
 import { useRecordingStore } from "./use-recording-store";
 
@@ -61,5 +62,40 @@ describe("useRecordingStore manual session contract", () => {
     act(() => { ticket = result.current.requestPlaybackTicket("00000000-0000-4000-8000-000000000002"); });
     unmount();
     await expect(ticket).rejects.toThrow("cleaned up");
+  });
+
+  it("permanently deletes a finalized clip and refreshes the catalog", () => {
+    const socket = new FakeSocket();
+    const { result } = renderHook(() => useRecordingStore(socket as unknown as RecordingSocket, true));
+    const initialList = socket.emitted.find(([event]) => event === "recording_clip_list")?.[1] as { request_id: string };
+    act(() => socket.dispatch("recording_clip_list_result", {
+      protocol_version: 1,
+      request_id: initialList.request_id,
+      accepted: true,
+      clips: [recordingClipFixture],
+      reason_code: null,
+      detail: null,
+    }));
+
+    let deleteRequestId: string | null = null;
+    act(() => { deleteRequestId = result.current.deleteRecording(recordingClipFixture.recording_id); });
+    expect(socket.emitted).toContainEqual(["recording_delete", {
+      protocol_version: 1,
+      request_id: deleteRequestId,
+      recording_id: recordingClipFixture.recording_id,
+    }]);
+
+    act(() => socket.dispatch("recording_delete_result", {
+      protocol_version: 1,
+      request_id: deleteRequestId,
+      accepted: true,
+      recording_id: recordingClipFixture.recording_id,
+      reason_code: null,
+      detail: null,
+    }));
+
+    expect(result.current.state.clips).toEqual([]);
+    expect(result.current.state.deletedRecordingId).toBe(recordingClipFixture.recording_id);
+    expect(socket.emitted.filter(([event]) => event === "recording_clip_list")).toHaveLength(2);
   });
 });

@@ -2,6 +2,7 @@ import type { Dispatch, SetStateAction } from "react";
 import type {
   RecordingClip,
   RecordingPlaybackTicketResult,
+  RecordingSessionState,
   RecordingSessionStatus,
 } from "@robo-fleet/shared/types";
 
@@ -17,6 +18,8 @@ export interface RecordingStoreState {
   pendingRequestIds: Set<string>;
   pendingSessions: Map<string, string>;
   error: string | null;
+  deleteError: string | null;
+  deletedRecordingId: string | null;
 }
 
 export interface RecordingClipFilter {
@@ -49,6 +52,8 @@ export const EMPTY_STATE: RecordingStoreState = {
   pendingRequestIds: new Set(),
   pendingSessions: new Map(),
   error: null,
+  deleteError: null,
+  deletedRecordingId: null,
 };
 
 export function resetMediaState(): RecordingStoreState {
@@ -89,3 +94,25 @@ export function clearRecordingRuntime(runtime: RecordingStoreRuntime, reason: st
 }
 
 export type StoreSetter = Dispatch<SetStateAction<RecordingStoreState>>;
+
+const ACTIVE_RECORDING_STATES = new Set<RecordingSessionState>(["starting", "recording", "stopping"]);
+
+export function isRecordingSessionActive(status: RecordingSessionStatus): boolean {
+  return ACTIVE_RECORDING_STATES.has(status.state);
+}
+
+export function selectRecordingStatusForEntity(
+  statuses: Iterable<RecordingSessionStatus>,
+  entityId: string,
+): RecordingSessionStatus | undefined {
+  let latest: RecordingSessionStatus | undefined;
+  let latestActive: RecordingSessionStatus | undefined;
+  for (const status of statuses) {
+    if (status.entity_id !== entityId) continue;
+    if (!latest || (status.started_at_ms ?? 0) >= (latest.started_at_ms ?? 0)) latest = status;
+    if (isRecordingSessionActive(status) && (!latestActive || (status.started_at_ms ?? 0) >= (latestActive.started_at_ms ?? 0))) {
+      latestActive = status;
+    }
+  }
+  return latestActive ?? latest;
+}

@@ -5,7 +5,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { RecordingSessionControl } from "./recording-session-control";
 import { recordingSessionStatusFixture } from "@robo-fleet/shared/types/recording-fixtures";
 
-afterEach(cleanup);
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  cleanup();
+});
 
 describe("recording session control", () => {
   it("does not start an unauthenticated or invalid path session", () => {
@@ -44,8 +48,6 @@ describe("recording session control", () => {
     act(() => vi.advanceTimersByTime(1_000));
 
     expect(screen.getByText("00:01")).toBeTruthy();
-    now.mockRestore();
-    vi.useRealTimers();
   });
 
   it("re-anchors when the backend status changes", () => {
@@ -78,8 +80,6 @@ describe("recording session control", () => {
     now.mockReturnValue(5_000);
     act(() => vi.advanceTimersByTime(1_000));
     expect(screen.getByText("00:03")).toBeTruthy();
-    now.mockRestore();
-    vi.useRealTimers();
   });
 
   it("freezes terminal duration and cleans up active timers", () => {
@@ -126,7 +126,5 @@ describe("recording session control", () => {
     expect(vi.getTimerCount()).toBe(1);
     unmount();
     expect(vi.getTimerCount()).toBe(0);
-    now.mockRestore();
-    vi.useRealTimers();
   });
 });
