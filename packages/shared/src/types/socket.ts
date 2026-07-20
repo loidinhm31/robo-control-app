@@ -50,6 +50,13 @@ import type {
   RecordingStatusSnapshot,
   SchedulerMediaOverrideCommand,
 } from "./recording";
+import type {
+  RecordingOccurrence,
+  RecordingScheduleCommand,
+  RecordingScheduleCommandResult,
+  RecordingScheduleQuery,
+  RecordingScheduleSnapshot,
+} from "./recording-schedule";
 
 export interface LegacyAudioFrameEvent {
   timestamp: number;
@@ -141,6 +148,9 @@ export interface ServerToClientEvents {
   recording_delete_result: (result: RecordingDeleteResult) => void;
   recording_status: (status: RecordingStatusSnapshot) => void;
   recording_command_status: (result: RecordingCommandAck | RecordingCommandRejection) => void;
+  recording_schedule_command_result: (result: RecordingScheduleCommandResult) => void;
+  recording_schedule_snapshot: (snapshot: RecordingScheduleSnapshot) => void;
+  recording_occurrence_status: (occurrence: RecordingOccurrence) => void;
 }
 
 export interface ClientToServerEvents {
@@ -170,6 +180,8 @@ export interface ClientToServerEvents {
   recording_playback_ticket: (request: RecordingPlaybackTicketRequest) => void;
   recording_delete: (request: RecordingDeleteRequest) => void;
   recording_command: (command: { command: SchedulerMediaOverrideCommand }) => void;
+  recording_schedule_command: (command: RecordingScheduleCommand) => void;
+  recording_schedule_query: (query: RecordingScheduleQuery) => void;
 }
 
 function verifySocketContracts(): void {

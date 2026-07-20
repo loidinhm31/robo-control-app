@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./types": "./src/types/index.ts",
     "./types/recording-fixtures": "./src/types/recording-fixtures.ts",
+    "./types/recording-schedule-fixtures": "./src/types/recording-schedule-fixtures.ts",
     "./constants": "./src/constants/index.ts"
   },
   "dependencies": {
@@ -16,5 +17,8 @@
   },
   "devDependencies": {
     "typescript": "~5.8.3"
+  },
+  "scripts": {
+    "check-recording-schedule-fixture": "node scripts/verify-recording-schedule-fixture.mjs"
   }
 }

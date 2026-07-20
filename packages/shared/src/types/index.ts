@@ -99,6 +99,30 @@ export {
   createRecordingStopCommand,
   isValidRelativeRecordingDirectory,
 } from "./recording";
+
+// Durable recording schedules; manual session and retired lease-draft contracts stay separate.
+export {
+  RECORDING_SCHEDULE_PROTOCOL_VERSION,
+} from "./recording-schedule";
+export type {
+  DstResolution,
+  IsoWeekday,
+  RecordingAttemptState,
+  RecordingClipAttempt,
+  RecordingLocalStart,
+  RecordingOccurrence,
+  RecordingOccurrenceError,
+  RecordingOccurrenceState,
+  RecordingSchedule,
+  RecordingScheduleAction,
+  RecordingScheduleCommand,
+  RecordingScheduleCommandResult,
+  RecordingScheduleDefinition,
+  RecordingScheduleQuery,
+  RecordingScheduleReasonCode,
+  RecordingScheduleRecurrence,
+  RecordingScheduleSnapshot,
+} from "./recording-schedule";
 export type {
   RecordingAudioCodec,
   RecordingClip,
