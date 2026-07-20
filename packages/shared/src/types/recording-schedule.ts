@@ -1,5 +1,14 @@
 export const RECORDING_SCHEDULE_PROTOCOL_VERSION = 1 as const;
 
+export type RecordingSchedulerReadiness = "initializing" | "ready" | "degraded";
+
+/** Operational status only. Manual recording remains available when this is degraded. */
+export interface RecordingSchedulerStatus {
+  protocol_version: typeof RECORDING_SCHEDULE_PROTOCOL_VERSION;
+  readiness: RecordingSchedulerReadiness;
+  detail: string | null;
+}
+
 export type IsoWeekday =
   | "monday" | "tuesday" | "wednesday" | "thursday"
   | "friday" | "saturday" | "sunday";

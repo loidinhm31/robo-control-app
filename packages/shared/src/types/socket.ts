@@ -55,6 +55,7 @@ import type {
   RecordingScheduleCommand,
   RecordingScheduleCommandResult,
   RecordingScheduleQuery,
+  RecordingSchedulerStatus,
   RecordingScheduleSnapshot,
 } from "./recording-schedule";
 
@@ -151,6 +152,7 @@ export interface ServerToClientEvents {
   recording_schedule_command_result: (result: RecordingScheduleCommandResult) => void;
   recording_schedule_snapshot: (snapshot: RecordingScheduleSnapshot) => void;
   recording_occurrence_status: (occurrence: RecordingOccurrence) => void;
+  recording_scheduler_status: (status: RecordingSchedulerStatus) => void;
 }
 
 export interface ClientToServerEvents {

@@ -104,6 +104,15 @@ export {
 export {
   RECORDING_SCHEDULE_PROTOCOL_VERSION,
 } from "./recording-schedule";
+export {
+  createRecordingScheduleRequestId,
+  isSupportedTimeZone,
+  localStartOf,
+  recordingScheduleDirectoryError,
+  recordingScheduleValidationError,
+  SCHEDULE_MAX_DURATION_MS,
+  SCHEDULE_MIN_DURATION_MS,
+} from "./recording-schedule-helpers";
 export type {
   DstResolution,
   IsoWeekday,
@@ -121,6 +130,8 @@ export type {
   RecordingScheduleQuery,
   RecordingScheduleReasonCode,
   RecordingScheduleRecurrence,
+  RecordingSchedulerReadiness,
+  RecordingSchedulerStatus,
   RecordingScheduleSnapshot,
 } from "./recording-schedule";
 export type {

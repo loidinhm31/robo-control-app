@@ -63,11 +63,13 @@ import { TranscriptionDisplay } from "../features/TranscriptionDisplay";
 import { VoiceControls } from "../features/VoiceControls";
 import { FloatingMetrics } from "../features/FloatingMetrics";
 import { MediaRecordingPage } from "./media-recording-page";
+import { RecordingSchedulerPage } from "./recording-scheduler-page";
 import { IconBadge } from "../atoms";
 import { CollapsibleSection } from "../molecules";
 import { FleetSelector, JointControlPanel, ServerSettings, type SocketAuth } from "../organisms";
 import { detectMixedContent } from "../../utils/url-validation";
 import { isRecordingSessionActive, useRecordingStore } from "../../hooks";
+import { useRecordingScheduleStore } from "../../hooks";
 
 const THROTTLE_DELAY = 100; // ms between updates
 const MAX_TRANSCRIPTION_HISTORY = 20;
@@ -162,7 +164,7 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [showCamera, setShowCamera] = useState(false);
   const [showLocationMap, setShowLocationMap] = useState(false);
-  const [activeView, setActiveView] = useState<"control" | "recordings">("control");
+  const [activeView, setActiveView] = useState<"control" | "recordings" | "scheduler">("control");
 
   // LeKiwi joint position controls (now includes wheels)
   const [jointPositions, setJointPositions] = useState<ExtendedJointPositions>({
@@ -189,6 +191,7 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
   const [sessionActive, setSessionActive] = useState(false);
   const [activeSocket, setActiveSocket] = useState<RoboFleetSocket | null>(null);
   const recordingStore = useRecordingStore(activeSocket, sessionActive);
+  const scheduleStore = useRecordingScheduleStore(activeSocket, sessionActive, fleetStatus?.selected_entity ?? null);
 
   const socketRef = useRef<RoboFleetSocket | null>(null);
   const selectedEntityIdRef = useRef<string | null>(null);
@@ -880,6 +883,7 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
           <nav className="mt-3 flex gap-1 border-t border-slate-800 pt-2" aria-label="Application view">
             <button type="button" onClick={() => setActiveView("control")} aria-pressed={activeView === "control"} className={`min-h-11 rounded px-3 py-2 font-mono text-xs transition-colors ${activeView === "control" ? "border border-syntax-cyan/60 bg-slate-900 text-syntax-cyan" : "text-slate-500 hover:text-slate-200"}`} data-testid="control-view-tab">CONTROL</button>
             <button type="button" onClick={() => setActiveView("recordings")} aria-pressed={activeView === "recordings"} aria-label={`Recordings${activeRecordingCount ? `, ${activeRecordingCount} active` : ""}`} className={`min-h-11 rounded px-3 py-2 font-mono text-xs transition-colors ${activeView === "recordings" ? "border border-syntax-cyan/60 bg-slate-900 text-syntax-cyan" : "text-slate-500 hover:text-slate-200"}`} data-testid="recordings-view-tab">RECORDINGS{activeRecordingCount > 0 ? <span aria-hidden="true" className="ml-2 rounded-full bg-red-500/20 px-1.5 py-0.5 text-red-300">{activeRecordingCount}</span> : null}</button>
+            <button type="button" onClick={() => setActiveView("scheduler")} aria-pressed={activeView === "scheduler"} className={`min-h-11 rounded px-3 py-2 font-mono text-xs transition-colors ${activeView === "scheduler" ? "border border-syntax-cyan/60 bg-slate-900 text-syntax-cyan" : "text-slate-500 hover:text-slate-200"}`} data-testid="scheduler-view-tab">SCHEDULER</button>
           </nav>
         </div>
 
@@ -892,7 +896,9 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
             className="max-w-md"
           />
 
-          {activeView === "recordings" ? (
+          {activeView === "scheduler" ? (
+            <RecordingSchedulerPage socket={activeSocket} isConnected={connection.isConnected} isAuthenticated={sessionActive} fleetStatus={fleetStatus} store={scheduleStore} />
+          ) : activeView === "recordings" ? (
             <MediaRecordingPage
               socket={activeSocket}
               playbackOrigin={serverUrl}
