@@ -61,7 +61,7 @@
   --color-syntax-yellow: 48 96% 53%;   /* #FACC15 - Warnings, numbers */
   --color-syntax-orange: 25 95% 53%;   /* #F97316 - Constants, tags */
   --color-syntax-purple: 271 81% 56%;  /* #A855F7 - Classes, types */
-  --color-syntax-red: 0 72% 51%;       /* #DC2626 - Errors, deletion */
+  --color-syntax-red: hsl(0 72% 51%);  /* #DC2626 - Errors, deletion */
   --color-syntax-pink: 330 81% 60%;    /* #EC4899 - Special keywords */
 
   /* Semantic UI Colors */
