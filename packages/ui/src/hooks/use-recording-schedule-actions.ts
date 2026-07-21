@@ -3,6 +3,7 @@ import type { RecordingSchedule, RecordingScheduleDefinition } from "@robo-fleet
 import { createRecordingScheduleRequestId, RECORDING_SCHEDULE_PROTOCOL_VERSION, recordingScheduleValidationError } from "@robo-fleet/shared/types";
 import type { RecordingScheduleSocket } from "./use-recording-schedule-store";
 import { REQUEST_TIMEOUT_MS, type RecordingScheduleRuntime, type ScheduleStoreSetter } from "./recording-schedule-store-types";
+import { logRecordingSchedulerEvent } from "./recording-schedule-debug";
 
 interface ActionsOptions {
   socket: RecordingScheduleSocket | null; isAuthenticated: boolean; entityId: string | null;
@@ -21,11 +22,15 @@ export function useRecordingScheduleActions({ socket, isAuthenticated, entityId,
     runtime.pendingTimers.set(requestId, setTimeout(() => {
       runtime.commandEntities.delete(requestId);
       clearPending(requestId);
+      logRecordingSchedulerEvent("request-timeout", { requestId, message });
       setState((current) => ({ ...current, error: message }));
     }, REQUEST_TIMEOUT_MS));
   }, [clearPending, runtime, setState]);
   const query = useCallback(() => {
-    if (!socket || !isAuthenticated || !entityId) return null;
+    if (!socket || !isAuthenticated || !entityId) {
+      logRecordingSchedulerEvent("query-skipped", { hasSocket: Boolean(socket), isAuthenticated, hasEntityId: Boolean(entityId) });
+      return null;
+    }
     const requestId = createRecordingScheduleRequestId();
     runtime.latestQueryId = requestId;
     markPending(requestId);
@@ -36,22 +41,31 @@ export function useRecordingScheduleActions({ socket, isAuthenticated, entityId,
       occurrences: current.entityId === entityId ? current.occurrences : new Map(),
       readiness: "syncing",
     }));
+    logRecordingSchedulerEvent("query-emitted", { requestId, entityId, connected: socket.connected });
     socket.emit("recording_schedule_query", { protocol_version: RECORDING_SCHEDULE_PROTOCOL_VERSION, request_id: requestId, entity_id: entityId });
     armTimeout(requestId, "schedule synchronization timed out");
     return requestId;
   }, [armTimeout, entityId, isAuthenticated, markPending, runtime, setState, socket]);
   const command = useCallback((payload: CommandPayload, error: string) => {
-    if (!socket || !isAuthenticated || !entityId) return null;
+    if (!socket || !isAuthenticated || !entityId) {
+      logRecordingSchedulerEvent("command-skipped", { action: payload.action, hasSocket: Boolean(socket), isAuthenticated, hasEntityId: Boolean(entityId) });
+      return null;
+    }
     const requestId = createRecordingScheduleRequestId();
     runtime.commandEntities.set(requestId, entityId);
     markPending(requestId);
+    logRecordingSchedulerEvent("command-emitted", { requestId, action: payload.action, entityId, connected: socket.connected });
     socket.emit("recording_schedule_command", { protocol_version: RECORDING_SCHEDULE_PROTOCOL_VERSION, request_id: requestId, ...payload } as never);
     armTimeout(requestId, error);
     return requestId;
   }, [armTimeout, entityId, isAuthenticated, markPending, runtime, socket]);
   const create = useCallback((schedule: RecordingScheduleDefinition) => {
     const error = recordingScheduleValidationError(schedule);
-    if (error) { setState((current) => ({ ...current, error })); return null; }
+    if (error) {
+      logRecordingSchedulerEvent("create-validation-failed", { entityId: schedule.entity_id });
+      setState((current) => ({ ...current, error }));
+      return null;
+    }
     return command({ action: "create", schedule }, "schedule creation timed out");
   }, [command, setState]);
   const update = useCallback((scheduleId: string, expectedRevision: number, schedule: RecordingScheduleDefinition) => {
