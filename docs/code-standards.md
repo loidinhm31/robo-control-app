@@ -77,7 +77,8 @@ export type { BatteryIndicatorProps } from './BatteryIndicator';
 **Organization by domain:**
 - `types/socket.ts` — Socket.IO event maps (ClientToServerEvents, ServerToClientEvents)
 - `types/commands.ts` — WebRoverCommand, WebArmCommand, TrackingCommand
-- `types/telemetry.ts` — RoverTelemetry, ArmTelemetry, SystemMetrics
+- `types/telemetry.ts` — RoverTelemetry, ArmTelemetry, TrackingTelemetry
+- `types/resource.ts` — ResourceSnapshot and per-node resource usage
 - `types/voice.ts` — SpeechTranscription, TTSMessage, AudioFrame
 - `VoiceControls` may be decomposed into `*ConfigCard`, `*AlertRegion`, `*CommandPanel` when the feature needs separate config, alerts, and capture UX
 - `types/fleet.ts` — FleetStatus, RoverStatus, RoverHealth
@@ -626,5 +627,5 @@ useEffect(() => {
 
 - Each component should have JSDoc comments for props and return types
 - README at root explains monorepo structure and quick start
-- CLAUDE.md in root provides architecture & implementation guidance
+- AGENTS.md in root provides architecture & implementation guidance
 - docs/ directory contains architecture, PDR, and code standards guides

@@ -40,10 +40,9 @@ robo-control-app/
 | `src/styles/globals.css` | 372 | Tailwind v4 theme, glass-morphic utilities, semantic colors |
 | `src/components/LocationMap.tsx` | 449 | 2D canvas path visualization, zoom/pan, wheel kinematics |
 | `src/components/VoiceControls.tsx` | 432 | TTS playback, authoritative config sync, walkie alerts, browser STT |
-| `src/components/FloatingMetrics.tsx` | 323 | Performance panel: latency, FPS, memory, CPU per-robot |
 | `src/components/TranscriptionDisplay.tsx` | 193 | Speech recognition result display |
 | `src/types/index.ts` | 187 | Shared type exports |
-| `src/components/organisms/FleetSelector.tsx` | 184 | Multi-rover selector with health metrics |
+| `src/components/organisms/FleetSelector.tsx` | 184 | Multi-rover selector with scoped CPU/memory resources |
 | `src/App.tsx` | 143 | Root component, RoboRoverControl entry point |
 | `src/components/organisms/JointControlPanel.tsx` | 134 | 6 arm joint sliders, position validation |
 | `src/constants/index.ts` | 127 | JOINT_LIMITS, class color maps, helpers |
@@ -87,7 +86,6 @@ robo-control-app/
 - `CameraViewer` — Live JPEG streaming + detection overlays + click-to-track
 - `LocationMap` — 2D canvas rover path visualization
 - `VoiceControls` — Manual TTS, walkie-talkie controls, browser-private voice command capture, authoritative STT status/profile display, TTS config convergence, and voice alerts
-- `FloatingMetrics` — Floating performance metrics panel
 - `TranscriptionDisplay` — Fleet rover transcription history with rover badge, profile/language metadata, and null-safe confidence
 
 ### Pages
@@ -103,7 +101,8 @@ robo-control-app/
 
 ### Commands & Telemetry
 - `src/types/commands.ts` — WebRoverCommand, WebArmCommand, TrackingCommand
-- `src/types/telemetry.ts` — RoverTelemetry, ArmTelemetry, TrackingTelemetry, SystemMetrics
+- `src/types/telemetry.ts` — RoverTelemetry, ArmTelemetry, TrackingTelemetry
+- `packages/shared/src/types/resource.ts` — ResourceSnapshot, node CPU/RSS, scope, and source
 - `src/types/voice.ts` — SpeechTranscription, TTSMessage, AudioFrame types
 - `src/types/fleet.ts` — FleetStatus, RoverStatus, RoverHealth
 
@@ -149,8 +148,8 @@ const [sttStatus, setSttStatus] = useState<SttStatus | null>(null)
 // Fleet
 const [fleetStatus, setFleetStatus] = useState<FleetStatus | null>(null)
 
-// Metrics (per-robot)
-const [performanceMetrics, setPerformanceMetrics] = useState<Map<string, SystemMetrics>>(new Map())
+// Resource snapshots (per-rover)
+const [resourceSnapshots, setResourceSnapshots] = useState<Map<string, ResourceSnapshot>>(new Map())
 ```
 
 State flows down as props to feature/organism components.
@@ -166,13 +165,13 @@ State flows down as props to feature/organism components.
 - `RoverTelemetry` — { position, velocity, batteryPercent, temperature, ... }
 - `ArmTelemetry` — { servoPositions, loads, temperatures, ... }
 - `TrackingTelemetry` — { detections: [{ bbox, className, confidence }, ...] }
-- `SystemMetrics` — { commandLatency, fps, memoryUsage, cpuLoad }
+- `ResourceSnapshot` — scoped CPU/memory totals plus per-node state, CPU, and RSS
 - `SpeechTranscription` — Source-aware final transcription with profile/language, stream identity, authoritative rover targeting, and optional confidence
 - `SttStatus` — Backend readiness state, startup profile, language, timestamp, and sanitized error text
 - `FleetStatus` — { rovers: [{ id, health, status, battery }, ...] }
 
 **Socket.IO event types** (`packages/shared/src/types/socket.ts`):
-- Receive: video_frame, tracked_detections, servo_telemetry, rover_core_telemetry, arm_telemetry, transcription, voice_command_transcription, stt_status, performance_metrics, fleet_status, command_ack, auth_error
+- Receive: video_frame, tracked_detections, servo_telemetry, rover_core_telemetry, arm_telemetry, transcription, voice_command_transcription, stt_status, resource_snapshot, fleet_status, command_ack, auth_error
 - Emit: rover_command, arm_command, tracking_command, fleet_select, audio_control, tts_command, audio_stream, voice_command_control, voice_command_audio, stt_status_request
 
 ## Dependencies
@@ -330,4 +329,4 @@ socketService.emit('rover_command', { ... });
 - Activate Pattern B service abstraction + add Vitest suite
 - Implement auth (JWT tokens, refresh rotation)
 - Add offline command queue + reconnection logic
-- Create embedded component for glean-oak-app integration
+- Create embedded component for glean-hub-app integration

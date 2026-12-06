@@ -88,7 +88,6 @@ flowchart TB
     subgraph Features
         CAM["CameraViewer"]
         LOC["LocationMap"]
-        FM["FloatingMetrics"]
         TD["TranscriptionDisplay"]
         VC["VoiceControls"]
     end
@@ -177,8 +176,8 @@ sequenceDiagram
         Socket-->>RRC: setRoverTelemetry(data)
         Server-->>Socket: arm_telemetry
         Socket-->>RRC: setArmTelemetry(data)
-        Server-->>Socket: performance_metrics
-        Socket-->>RRC: setPerformanceMetrics(map)
+        Server-->>Socket: resource_snapshot
+        Socket-->>RRC: setResourceSnapshots(map)
     end
 
     User->>RRC: Joystick input
@@ -255,7 +254,7 @@ flowchart TB
 | `IRoverCommandService` | Movement/arm control                | `sendRoverCommand`, `sendArmCommand`, `emergencyStop`, `sendHome`                |
 | `ITrackingService`     | Autonomous object tracking          | `enableTracking`, `selectTarget`, `clearTarget`                                  |
 | `IFleetService`        | Multi-rover selection               | `selectRover`, `onFleetStatus`                                                   |
-| `ITelemetryService`    | All telemetry subscriptions         | `onRoverTelemetry`, `onArmTelemetry`, `onServoTelemetry`, `onPerformanceMetrics` |
+| `ITelemetryService`    | All telemetry subscriptions         | `onRoverTelemetry`, `onArmTelemetry`, `onServoTelemetry`, `onResourceSnapshot` |
 | `IMediaService`        | Video/audio streams + detections    | `startCamera`, `onVideoFrame`, `onDetections`, `onTrackedDetections`             |
 | `IVoiceService`        | Text-to-speech + audio streaming    | `sendTTS`, `streamAudio`                                                         |
 
@@ -315,7 +314,7 @@ flowchart LR
         RCT["rover_core_telemetry"]
         AT["arm_telemetry"]
         ST["servo_telemetry"]
-        PM["performance_metrics"]
+        RS["resource_snapshot"]
     end
 
     subgraph Media
@@ -473,11 +472,11 @@ classDiagram
         fleet_roster: string[]
     }
 
-    class SystemMetrics {
-        total_cpu_percent: number
-        total_memory_mb: number
-        battery_level: number
-        dataflow_fps: number
+    class ResourceSnapshot {
+        cpu_usage_percent: number | null
+        memory_used_bytes: number | null
+        memory_limit_bytes: number | null
+        nodes: Record~NodeResourceUsage~
     }
 
     class SpeechTranscription {
@@ -491,7 +490,7 @@ classDiagram
 
     WebRoverCommand ..> RoverTelemetry : controls
     WebArmCommand ..> ArmTelemetry : controls
-    FleetStatus --> SystemMetrics : per rover
+    FleetStatus --> ResourceSnapshot : per rover
     DetectionResult --> WebRoverCommand : click-to-track
 ```
 
@@ -548,7 +547,7 @@ Canvas-based grid with 1m spacing, robot position circle + heading arrow, zoom/p
 
 ### FleetSelector — Multi-Rover Management
 
-Displays `fleet_roster` with per-rover metrics (battery, CPU, memory, FPS). Online detection via metrics timestamp freshness (< 10s). Click to emit `fleet_select`.
+Displays `fleet_roster` with scoped CPU and memory summaries from recent resource snapshots. Online detection uses each snapshot's sample interval with a 15-second minimum freshness window. Click to emit `fleet_select`.
 
 ### VoiceControls + TranscriptionDisplay
 
@@ -571,8 +570,7 @@ flowchart TB
     RRC -->|connection| AS["AppShell"]
     RRC -->|roverTelemetry, armTelemetry| CAM["CameraViewer"]
     RRC -->|roverTelemetry| LOC["LocationMap"]
-    RRC -->|performanceMetrics| FM["FloatingMetrics"]
-    RRC -->|fleetStatus, performanceMetrics| FS["FleetSelector"]
+    RRC -->|fleetStatus, resourceSnapshots| FS["FleetSelector"]
     RRC -->|jointPositions| JCP["JointControlPanel"]
     RRC -->|transcription| TD["TranscriptionDisplay"]
     RRC -->|voice_command_transcription| VC["VoiceControls"]
@@ -581,7 +579,7 @@ flowchart TB
     classDef root fill:#3b82f6,stroke:#60a5fa,color:#f1f5f9
     classDef child fill:#1e293b,stroke:#94a3b8,color:#f1f5f9
     class RRC root
-    class AS,CAM,LOC,FM,FS,JCP,TD child
+    class AS,CAM,LOC,FS,JCP,TD child
 ```
 
 Key state:
@@ -590,7 +588,7 @@ Key state:
 - `roverTelemetry: RoverTelemetry | null` — position, velocity, orientation
 - `armTelemetry: ArmTelemetry | null` — end-effector, joint angles
 - `servoTelemetry: TrackingTelemetry | null` — tracking state, control output
-- `performanceMetrics: Map<string, SystemMetrics>` — per-entity metrics
+- `resourceSnapshots: Map<string, ResourceSnapshot>` — per-rover scoped resources
 - `fleetStatus: FleetStatus | null` — selected rover, roster
 - `transcription: SpeechTranscription | null` — latest rover transcription
 - `voiceCommandTranscription: SpeechTranscription | null` — latest browser-private voice command result
@@ -630,7 +628,7 @@ flowchart LR
         ENV_D["Same VITE_* env vars"]
     end
 
-    subgraph Embed["glean-oak-app Embed"]
+    subgraph Embed["glean-hub-app Embed"]
         SHADOW["ShadowWrapper"]
         RCA["RoboControlApp"]
         SHADOW --> RCA
@@ -656,10 +654,10 @@ flowchart LR
 
 Minimal Rust — only `tauri_plugin_opener` initialized + placeholder `greet` command. All rover control is JavaScript/Socket.IO. No native data layer.
 
-## glean-oak-app Embed
+## glean-hub-app Embed
 
-Robo Control is registered in `glean-oak-app` at `/robo-control/*` behind `AuthGuard + AppAccessGuard`. Entry via `RoboControlEmbed` → `ShadowWrapper` → `RoboControlApp`.
+Robo Control is registered in `glean-hub-app` at `/robo-control/*` behind `AuthGuard + AppAccessGuard`. Entry via `RoboControlEmbed` → `ShadowWrapper` → `RoboControlApp`.
 
-**Auth model**: `authTokens` (glean-oak JWT) accepted for interface consistency but unused. Socket.IO credentials (`auth.username`/`auth.password`) are independent — configure via `VITE_AUTH_USERNAME`/`VITE_AUTH_PASSWORD` in robo-control-app's own env.
+**Auth model**: `authTokens` (glean-hub JWT) accepted for interface consistency but unused. Socket.IO credentials (`auth.username`/`auth.password`) are independent — configure via `VITE_AUTH_USERNAME`/`VITE_AUTH_PASSWORD` in robo-control-app's own env.
 
 **Fallback**: When embedded without `adapters`, `RoboControlApp` renders `RoboRoverControl` directly (Pattern A). Pattern B (service abstraction) available for future use by passing `adapters` prop.

@@ -34,7 +34,7 @@ A responsive, real-time web and desktop control UI for the Robo-Fleet distribute
 ### Fleet Management
 - **Multi-rover selector** — switch between rovers, view health (battery %, connectivity, errors)
 - **Fleet status dashboard** — aggregated metrics, connection count, alert summary
-- **Per-robot telemetry** — battery voltage, temperature, CPU load, network latency
+- **Per-robot telemetry** — hardware status plus scoped CPU and memory resource summaries
 
 ### Voice Control
 - **Text-to-speech** — emit TTS commands, receive PCM audio responses, and play via a bounded Web Audio timeline
@@ -42,10 +42,10 @@ A responsive, real-time web and desktop control UI for the Robo-Fleet distribute
 - **Transcription display** — show recognized commands with confidence and timestamp
 - **8kHz low-pass filter** — audio quality optimization for remote environments
 
-### Performance Monitoring
-- **Floating metrics panel** — command latency (ms), frames per second, memory usage, CPU load
-- **Per-robot metrics** — system metrics keyed by entity_id (rover identifier)
-- **Real-time updates** — receive via `performance_metrics` Socket.IO event
+### Resource Monitoring
+- **Fleet resource summary** — scoped CPU and memory usage for each rover
+- **Per-robot snapshots** — versioned resource data keyed by entity_id (rover identifier)
+- **Real-time updates** — receive via `resource_snapshot` Socket.IO event
 
 ## Functional Requirements
 
@@ -58,7 +58,7 @@ A responsive, real-time web and desktop control UI for the Robo-Fleet distribute
 | Object detection | Render bbox overlays, support click-to-track | ✓ Implemented |
 | Fleet selector | List rovers, show health metrics, switch control context | ✓ Implemented |
 | Voice I/O | TTS playback, STT microphone capture, transcription display | ✓ Implemented |
-| Metrics panel | Display latency, FPS, memory, CPU — per-robot or global | ✓ Implemented |
+| Fleet resource summary | Display scoped CPU and memory per rover when a recent resource snapshot is available | ✓ Implemented |
 | Location map | Render rover path, support zoom/pan, update on telemetry | ✓ Implemented |
 
 ## Non-Functional Requirements
@@ -112,8 +112,8 @@ A responsive, real-time web and desktop control UI for the Robo-Fleet distribute
 - **Auth**: Basic credentials (username + password) in .env, transmitted on connection
 - **Events**: Typed bidirectional event map (see `src/types/socket.ts`)
 
-### Embedded App (glean-oak-app)
-- Robo-Fleet Control can be embedded in `glean-oak-app` via Shadow DOM
+### Embedded App (glean-hub-app)
+- Robo-Fleet Control can be embedded in `glean-hub-app` via Shadow DOM
 - Entry point: `packages/ui/src/embed/` (planned)
 - Props: `authTokens`, `basePath`, `onLogoutRequest`, `embedded` flag
 
@@ -131,7 +131,7 @@ A responsive, real-time web and desktop control UI for the Robo-Fleet distribute
 - **Atoms** — BatteryIndicator, StatusBadge, LoadingSpinner, ValueDisplay, IconBadge, ToggleButton, StatCard
 - **Molecules** — CollapsibleSection, SliderControl, ToggleControl, StatPanel, InputWithAction
 - **Organisms** — JointControlPanel, FleetSelector, DraggablePanel
-- **Features** — CameraViewer, LocationMap, VoiceControls, FloatingMetrics, TranscriptionDisplay
+- **Features** — CameraViewer, LocationMap, VoiceControls, TranscriptionDisplay
 - **Pages** — RoboRoverControl (main controller)
 
 ### Styling
@@ -158,7 +158,7 @@ Tailwind v4 + custom globals.css:
 - **Accessibility** — WCAG AA compliance, keyboard navigation, screen reader support
 
 ### Medium Priority
-- **Embedded mode** — full integration with glean-oak-app Shadow DOM
+- **Embedded mode** — full integration with glean-hub-app Shadow DOM
 - **Light mode** — CSS variables + theme toggle UI
 - **Persistence** — localStorage for panel layouts, preset poses, favorite rovers
 - **Advanced arm control** — IK solver, Cartesian control, trajectory recording/playback

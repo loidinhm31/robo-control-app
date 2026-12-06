@@ -33,7 +33,7 @@ Create a `.env` file in the root directory (or per-app in `apps/web/.env`, `apps
 ```env
 # Socket.IO backend connection (orchestra/web_bridge)
 # Local:      http://localhost:3030
-# Production: https://robo-fleet.glean-oak-v001.cloud  (use https:// not wss://)
+# Production: https://robo-fleet.glean-hub-v001.cloud  (use https:// not wss://)
 VITE_SOCKET_IO_URL=http://localhost:3030
 
 # Basic auth credentials (must match web_bridge config)
@@ -67,7 +67,7 @@ packages/
 - **Fleet Management**: Multi-rover selector with health metrics, fleet status monitoring
 - **Location Map**: Canvas 2D path visualization with zoom/pan, wheel kinematics integration
 - **Voice Control**: TTS message playback, microphone STT integration, transcription display
-- **Performance Monitoring**: Floating metrics panel (latency, FPS, memory, CPU)
+- **Resource Monitoring**: Per-rover scoped CPU and memory summaries from versioned resource snapshots
 - **Terminal/IDE Theme**: Dark mode with syntax-highlighting colors, custom glass-morphic UI
 
 ## Tech Stack
@@ -97,7 +97,7 @@ Two coexisting Socket.IO patterns:
 
 ## Socket.IO Events
 
-**Received:** `video_frame`, `tracked_detections`, `servo_telemetry`, `rover_core_telemetry`, `arm_telemetry`, `transcription`, `performance_metrics`, `fleet_status`, `command_ack`
+**Received:** `video_frame`, `tracked_detections`, `servo_telemetry`, `rover_core_telemetry`, `arm_telemetry`, `transcription`, `resource_snapshot`, `fleet_status`, `command_ack`
 
 **Emitted:** `rover_command`, `arm_command`, `tracking_command`, `fleet_select`, `audio_control`, `tts_command`, `audio_stream`
 
@@ -132,4 +132,4 @@ See `/docs/architecture.md` for full event type definitions.
 
 ## Further Reading
 
-See `CLAUDE.md` for component-specific guidance and implementation details.
+See `AGENTS.md` for component-specific guidance and implementation details.
