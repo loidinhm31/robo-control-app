@@ -1,0 +1,500 @@
+// @vitest-environment happy-dom
+
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import type {
+  ResourceSnapshot,
+  SpeechTranscription,
+  SttStatus,
+  SystemMetrics,
+  TtsConfigState,
+  VoiceStatus,
+} from "../../shared/types";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+type SocketHandler = (...args: never[]) => void;
+
+class FakeSocket {
+  id = "socket-test";
+  connected = true;
+  private readonly handlers = new Map<string, Set<SocketHandler>>();
+
+  on(event: string, handler: SocketHandler): this {
+    const listeners = this.handlers.get(event) ?? new Set<SocketHandler>();
+    listeners.add(handler);
+    this.handlers.set(event, listeners);
+    return this;
+  }
+
+  off(event: string, handler: SocketHandler): this {
+    this.handlers.get(event)?.delete(handler);
+    return this;
+  }
+
+  emit(): this { return this; }
+
+  disconnect(): this {
+    if (this.connected) {
+      this.connected = false;
+      this.dispatch("disconnect", "io client disconnect");
+    }
+    return this;
+  }
+
+  dispatch(event: string, ...args: unknown[]): void {
+    for (const handler of this.handlers.get(event) ?? []) {
+      handler(...args as never[]);
+    }
+  }
+}
+
+const socketMock = vi.hoisted(() => ({
+  current: null as FakeSocket | null,
+  io: vi.fn(),
+}));
+
+vi.mock("socket.io-client", () => ({
+  io: socketMock.io,
+}));
+
+import { RoboRoverControl } from "./RoboRoverControl";
+
+const readyStatus: SttStatus = {
+  state: "ready",
+  profile: "en-vad-offline",
+  language: "en",
+  timestamp: 1_720_000_000_000,
+  error: null,
+};
+
+function privateTranscription(text: string, utteranceId: string): SpeechTranscription {
+  return {
+    text,
+    confidence: null,
+    language: "en",
+    duration_ms: 500,
+    timestamp: 1_720_000_000_000,
+    utterance_id: utteranceId,
+    stream_id: "550e8400-e29b-41d4-a716-446655440000",
+    source_kind: "browser",
+    entity_id: null,
+    target_entity_id: "rover-a",
+    profile: "en-vad-offline",
+  };
+}
+
+function resourceSnapshot(
+  entityId: string,
+  overrides: Partial<ResourceSnapshot> = {},
+): ResourceSnapshot {
+  return {
+    schema_version: 1,
+    entity_id: entityId,
+    role: "rover",
+    scope: "host",
+    source: "procfs",
+    sequence: 1,
+    sampled_at_ms: 1_720_000_000_000,
+    sample_interval_ms: 1000,
+    cpu_usage_percent: 42.5,
+    cpu_capacity_cores: 4,
+    memory_used_bytes: 1_073_741_824,
+    memory_available_bytes: 3_221_225_472,
+    memory_limit_bytes: 4_294_967_296,
+    nodes: {
+      camera_node: {
+        state: "running",
+        cpu_usage_percent: 12.3,
+        memory_rss_bytes: 268_435_456,
+        process_count: 1,
+        sampled_at_ms: 1_720_000_000_000,
+      },
+      control_node: {
+        state: "running",
+        cpu_usage_percent: 8.4,
+        memory_rss_bytes: 134_217_728,
+        process_count: 2,
+        sampled_at_ms: 1_720_000_000_000,
+      },
+    },
+    ...overrides,
+  };
+}
+
+function voiceStatus(
+  entityId: string,
+  revision: number,
+  state: VoiceStatus["state"] = "ready",
+): VoiceStatus {
+  return {
+    entity_id: entityId,
+    state,
+    applied_revision: revision,
+    applied_config: {
+      language: "en",
+      speaker_id: 5,
+      speed: 1.0,
+      num_steps: 8,
+      volume: 0.8,
+    },
+    timestamp: 1_720_000_000_000 + revision,
+  };
+}
+
+function configState(
+  revision: number,
+  statuses: VoiceStatus[],
+): TtsConfigState {
+  return {
+    desired_revision: revision,
+    desired_config: {
+      language: "en",
+      speaker_id: 5,
+      speed: 1.0,
+      num_steps: 8,
+      volume: 0.8,
+    },
+    applied_rovers: statuses.filter((status) => status.applied_revision === revision).length,
+    active_rovers: statuses.length,
+    rovers: statuses,
+    timestamp: 1_720_000_000_100 + revision,
+  };
+}
+
+function createMemoryStorage(): Storage {
+  const store = new Map<string, string>();
+  return {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(key: string) {
+      return store.get(key) ?? null;
+    },
+    key(index: number) {
+      return Array.from(store.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      store.delete(key);
+    },
+    setItem(key: string, value: string) {
+      store.set(key, String(value));
+    },
+  };
+}
+
+function resetWebStorage(name: "localStorage" | "sessionStorage"): void {
+  let current: Storage | undefined;
+  try {
+    current = globalThis[name];
+  } catch {
+    current = undefined;
+  }
+
+  if (
+    !current ||
+    typeof current.clear !== "function" ||
+    typeof current.getItem !== "function" ||
+    typeof current.setItem !== "function" ||
+    typeof current.removeItem !== "function"
+  ) {
+    const polyfill = createMemoryStorage();
+    Object.defineProperty(globalThis, name, {
+      configurable: true,
+      writable: true,
+      value: polyfill,
+    });
+    if (typeof window !== "undefined") {
+      Object.defineProperty(window, name, {
+        configurable: true,
+        writable: true,
+        value: polyfill,
+      });
+    }
+    return;
+  }
+
+  current.clear();
+  if (typeof window !== "undefined") {
+    try {
+      const winStorage = window[name];
+      if (winStorage && winStorage !== current && typeof winStorage.clear === "function") {
+        winStorage.clear();
+      }
+    } catch {
+      // ignore
+    }
+  }
+}
+
+describe("RoboRoverControl STT session boundaries", () => {
+  beforeEach(() => {
+    resetWebStorage("localStorage");
+    resetWebStorage("sessionStorage");
+    socketMock.current = new FakeSocket();
+    socketMock.io.mockReset();
+    socketMock.io.mockImplementation(() => socketMock.current);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("clears private history on session loss and restores authoritative status events", async () => {
+    render(<RoboRoverControl />);
+    await waitFor(() => expect(socketMock.io).toHaveBeenCalledTimes(1));
+    const socket = socketMock.current!;
+
+    act(() => {
+      socket.dispatch("connect");
+      socket.dispatch("fleet_status", {
+        selected_entity: "rover-a",
+        fleet_roster: ["rover-a"],
+        timestamp: Date.now(),
+      });
+      socket.dispatch("stt_status", readyStatus);
+      socket.dispatch(
+        "voice_command_transcription",
+        privateTranscription("private command one", "utterance-one"),
+      );
+    });
+    fireEvent.click(screen.getByText("Voice"));
+    expect(await screen.findByText("private command one")).toBeTruthy();
+    expect(screen.getByTestId("stt-profile").textContent).toBe("en-vad-offline");
+
+    act(() => socket.dispatch("disconnect", "transport close"));
+    await waitFor(() => expect(screen.queryByText("private command one")).toBeNull());
+    expect(screen.getByTestId("stt-profile").textContent).toBe("unavailable");
+
+    act(() => {
+      socket.connected = true;
+      socket.dispatch("connect");
+      socket.dispatch("stt_status", {
+        ...readyStatus,
+        profile: "vi-vad-offline",
+        language: "vi",
+      });
+    });
+    await waitFor(() => expect(screen.getByTestId("stt-profile").textContent)
+      .toBe("vi-vad-offline"));
+
+    act(() => {
+      socket.dispatch(
+        "voice_command_transcription",
+        privateTranscription("private command two", "utterance-two"),
+      );
+    });
+    expect(await screen.findByText("private command two")).toBeTruthy();
+    act(() => socket.dispatch("auth_error", { reason: "token_expired" }));
+    await waitFor(() => expect(screen.queryByText("private command two")).toBeNull());
+  });
+
+  it("hydrates authoritative TTS state on reconnect and clears stale voice UI on disconnect", async () => {
+    render(<RoboRoverControl />);
+    await waitFor(() => expect(socketMock.io).toHaveBeenCalledTimes(1));
+    const socket = socketMock.current!;
+
+    act(() => {
+      socket.dispatch("connect");
+      socket.dispatch("auth_token", "header.payload.signature");
+      socket.dispatch("fleet_status", {
+        selected_entity: "rover-a",
+        fleet_roster: ["rover-a"],
+        timestamp: Date.now(),
+      });
+      socket.dispatch("tts_config_state", configState(4, [voiceStatus("rover-a", 4)]));
+      socket.dispatch("voice_status", voiceStatus("rover-a", 4));
+    });
+
+    fireEvent.click(screen.getByText("Voice"));
+    expect(await screen.findByText("Desired R4")).toBeTruthy();
+    expect(screen.getByText("Applied 1/1")).toBeTruthy();
+
+    act(() => {
+      socket.dispatch("tts_command_result", {
+        command_id: "cmd-1",
+        entity_id: "rover-a",
+        state: "interrupted",
+        timestamp: Date.now(),
+        reason_code: "interrupted_by_walkie",
+        detail: "live walkie started",
+      });
+    });
+    expect(await screen.findByText("Walkie-talkie took priority")).toBeTruthy();
+
+    act(() => socket.dispatch("disconnect", "transport close"));
+    await waitFor(() =>
+      expect(
+        screen.getByText("Waiting for the server to publish the authoritative TTS configuration."),
+      ).toBeTruthy()
+    );
+    expect(screen.queryByText("Walkie-talkie took priority")).toBeNull();
+
+    act(() => {
+      socket.connected = true;
+      socket.dispatch("connect");
+      socket.dispatch("auth_token", "header.payload.signature");
+      socket.dispatch("tts_config_state", configState(5, [voiceStatus("rover-a", 5)]));
+      socket.dispatch("voice_status", voiceStatus("rover-a", 5, "speaking"));
+    });
+    expect(await screen.findByText("Desired R5")).toBeTruthy();
+  });
+});
+
+describe("RoboRoverControl FloatingMetrics integration", () => {
+  beforeEach(() => {
+    resetWebStorage("localStorage");
+    resetWebStorage("sessionStorage");
+    socketMock.current = new FakeSocket();
+    socketMock.io.mockReset();
+    socketMock.io.mockImplementation(() => socketMock.current);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("renders updated FloatingMetrics on resource_snapshot and expands System Metrics with per-node rows", async () => {
+    render(<RoboRoverControl />);
+    await waitFor(() => expect(socketMock.io).toHaveBeenCalledTimes(1));
+    const socket = socketMock.current!;
+
+    act(() => {
+      socket.dispatch("connect");
+      socket.dispatch("fleet_status", {
+        selected_entity: "rover-a",
+        fleet_roster: ["rover-a"],
+        timestamp: Date.now(),
+      });
+      socket.dispatch("resource_snapshot", resourceSnapshot("rover-a"));
+    });
+
+    const metricsButton = await screen.findByRole("button", {
+      name: /open system metrics/i,
+    });
+    expect(metricsButton.textContent).toContain("43%");
+    expect(metricsButton.textContent).toContain("25%");
+
+    fireEvent.click(metricsButton);
+
+    expect(await screen.findByText("System Metrics")).toBeTruthy();
+    expect(screen.getByText("(2 nodes)")).toBeTruthy();
+    expect(screen.getByText("42.5%")).toBeTruthy();
+    expect(screen.getByText("camera_node")).toBeTruthy();
+    expect(screen.getByText("control_node")).toBeTruthy();
+    expect(screen.getByText("12%")).toBeTruthy();
+    expect(screen.getByText("8%")).toBeTruthy();
+
+    act(() => {
+      socket.dispatch(
+        "resource_snapshot",
+        resourceSnapshot("rover-a", {
+          sequence: 2,
+          sampled_at_ms: 1_720_000_001_000,
+          cpu_usage_percent: 67.8,
+          memory_used_bytes: 2_147_483_648,
+          nodes: {
+            camera_node: {
+              state: "running",
+              cpu_usage_percent: 24.5,
+              memory_rss_bytes: 268_435_456,
+              process_count: 1,
+              sampled_at_ms: 1_720_000_001_000,
+            },
+            control_node: {
+              state: "paused",
+              cpu_usage_percent: 0,
+              memory_rss_bytes: 134_217_728,
+              process_count: 1,
+              sampled_at_ms: 1_720_000_001_000,
+            },
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("67.8%")).toBeTruthy();
+      expect(screen.getByText("50%")).toBeTruthy();
+      expect(screen.getByText("25%")).toBeTruthy();
+      expect(screen.getByText("0%")).toBeTruthy();
+    });
+  });
+
+  it("renders updated FloatingMetrics on legacy performance_metrics and expands System Metrics with per-node rows", async () => {
+    render(<RoboRoverControl />);
+    await waitFor(() => expect(socketMock.io).toHaveBeenCalledTimes(1));
+    const socket = socketMock.current!;
+
+    const legacyPayload: SystemMetrics = {
+      entity_id: "rover-a",
+      total_cpu_percent: 38.4,
+      total_memory_mb: 1024,
+      available_memory_mb: 3072,
+      total_system_memory_mb: 4096,
+      dataflow_fps: 30,
+      end_to_end_latency_ms: 15,
+      timestamp: 1_720_000_000_500,
+      node_metrics: {
+        lidar_node: {
+          node_id: "lidar_node",
+          fps: 20,
+          avg_processing_time_ms: 5,
+          max_processing_time_ms: 9,
+          cpu_usage_percent: 19.2,
+          memory_usage_mb: 256,
+          queue_size: 0,
+          dropped_frames: 0,
+          timestamp: 1_720_000_000_500,
+        },
+        planner_node: {
+          node_id: "planner_node",
+          fps: 10,
+          avg_processing_time_ms: 8,
+          max_processing_time_ms: 14,
+          cpu_usage_percent: 11.4,
+          memory_usage_mb: 128,
+          queue_size: 1,
+          dropped_frames: 0,
+          timestamp: 1_720_000_000_500,
+        },
+      },
+    };
+
+    act(() => {
+      socket.dispatch("connect");
+      socket.dispatch("fleet_status", {
+        selected_entity: "rover-a",
+        fleet_roster: ["rover-a"],
+        timestamp: Date.now(),
+      });
+      socket.dispatch("performance_metrics", legacyPayload);
+    });
+
+    const metricsButton = await screen.findByRole("button", {
+      name: /open system metrics/i,
+    });
+    expect(metricsButton.textContent).toContain("38%");
+    expect(metricsButton.textContent).toContain("25%");
+
+    fireEvent.click(metricsButton);
+
+    expect(await screen.findByText("System Metrics")).toBeTruthy();
+    expect(screen.getByText("(2 nodes)")).toBeTruthy();
+    expect(screen.getByText("38.4%")).toBeTruthy();
+    expect(screen.getByText("lidar_node")).toBeTruthy();
+    expect(screen.getByText("planner_node")).toBeTruthy();
+    expect(screen.getByText("19%")).toBeTruthy();
+    expect(screen.getByText("11%")).toBeTruthy();
+  });
+});
