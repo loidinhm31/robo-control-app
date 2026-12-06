@@ -1,21 +1,62 @@
 {
-  "name": "robo-fleet-control",
+  "name": "@robo-fleet/app",
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "packageManager": "pnpm@10.28.2",
+  "exports": {
+    "./embed": "./src/embed/index.ts",
+    "./styles": "./src/styles/globals.css"
+  },
   "scripts": {
-    "dev": "turbo dev",
-    "dev:web": "turbo dev --filter=@robo-fleet/web",
-    "dev:native": "turbo dev --filter=@robo-fleet/native",
-    "build": "turbo build",
-    "check-types": "turbo check-types",
-    "lint": "eslint apps/web/src apps/native/src packages/ui/src packages/shared/src",
-    "test:e2e:stream-live": "pnpm --filter @robo-fleet/web test:e2e:stream-live",
-    "test:e2e:edge-voice-live": "pnpm --filter @robo-fleet/web test:e2e:edge-voice-live"
+    "dev": "vite --host 0.0.0.0 --port 25010",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "type-check": "tsc --noEmit",
+    "lint": "eslint src",
+    "test": "vitest run",
+    "test:run": "vitest run",
+    "test:e2e:stream-live": "playwright test -c ./playwright.config.ts --grep @stream-live --output test-results/stream-live",
+    "test:e2e:edge-voice-live": "PLAYWRIGHT_USE_FAKE_MEDIA=true playwright test -c ./playwright.config.ts --grep @edge-voice-live --output test-results/edge-voice-live",
+    "test:e2e:recording": "playwright test -c ./playwright.layout.config.ts --grep @recording --output test-results/recording",
+    "test:e2e:fleet-resources": "playwright test -c ./playwright.fleet-resources.config.ts --grep @fleet-resources --output test-results/fleet-resources",
+    "test:e2e:power": "playwright test -c ./playwright.power.config.ts --grep @power --output test-results/power",
+    "check-recording-schedule-fixture": "node scripts/verify-recording-schedule-fixture.mjs",
+    "check-lifecycle-fixture": "node scripts/verify-lifecycle-fixture.mjs",
+    "check-power-fixture": "node scripts/verify-power-fixture.mjs"
+  },
+  "dependencies": {
+    "@radix-ui/react-alert-dialog": "^1.1.15",
+    "@radix-ui/react-popover": "^1.1.15",
+    "@radix-ui/react-slot": "^1.1.1",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "lucide-react": "^0.474.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "react-joystick-component": "^6.2.1",
+    "socket.io-client": "^4.8.1",
+    "tailwind-merge": "^2.6.0"
   },
   "devDependencies": {
-    "turbo": "^2.5.4",
-    "typescript": "~5.8.3"
-  },
-  "packageManager": "pnpm@9.1.0"
+    "@eslint/js": "^9.0.0",
+    "@playwright/test": "^1.54.1",
+    "@tailwindcss/vite": "^4.1.17",
+    "@testing-library/react": "16.3.2",
+    "@types/react": "^19.1.8",
+    "@types/react-dom": "^19.1.6",
+    "@typescript-eslint/eslint-plugin": "^8.0.0",
+    "@typescript-eslint/parser": "^8.0.0",
+    "@vitejs/plugin-react": "^4.6.0",
+    "baseline-browser-mapping": "^2.9.19",
+    "eslint": "^9.0.0",
+    "eslint-config-prettier": "^9.1.0",
+    "eslint-plugin-react": "^7.35.0",
+    "eslint-plugin-react-hooks": "^5.0.0",
+    "happy-dom": "20.10.6",
+    "tailwindcss": "^4.1.17",
+    "typescript": "~5.8.3",
+    "vite": "^7.0.4",
+    "vitest": "^3.2.4"
+  }
 }
