@@ -27,6 +27,25 @@ export async function seedLiveAuth(page: Page): Promise<void> {
   );
 }
 
+export async function seedLiveAuthOnce(page: Page): Promise<void> {
+  await page.addInitScript(
+    ({ socketUrl, username, password }) => {
+      if (!sessionStorage.getItem("__e2e_seeded__")) {
+        localStorage.clear();
+        sessionStorage.clear();
+        sessionStorage.setItem("__e2e_seeded__", "1");
+        localStorage.setItem("robo-fleet-server-url", socketUrl);
+        localStorage.setItem("robo-fleet-auth", JSON.stringify({ username, password }));
+      }
+    },
+    {
+      socketUrl: SOCKET_URL,
+      username: USERNAME,
+      password: PASSWORD,
+    },
+  );
+}
+
 export async function openLiveApp(page: Page): Promise<void> {
   await page.goto(APP_URL, { waitUntil: "networkidle" });
   await expect(page.getByText("[ONLINE]")).toBeVisible({ timeout: 60_000 });

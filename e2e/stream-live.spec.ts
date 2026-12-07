@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { openLiveApp, seedLiveAuth } from "./helpers/live-session";
+import { openLiveApp, seedLiveAuthOnce } from "./helpers/live-session";
 
 async function openLiveCamera(page: Page) {
   await openLiveApp(page);
@@ -10,6 +10,15 @@ async function openLiveCamera(page: Page) {
 async function startStream(page: Page) {
   await page.getByTestId("camera-stream-toggle").click();
   await expect(page.getByTestId("stream-stats-panel")).toBeVisible({ timeout: 30_000 });
+}
+
+async function startAudio(page: Page) {
+  const audioToggle = page.getByTestId("audio-power-toggle");
+  await expect(audioToggle).toBeEnabled({ timeout: 30_000 });
+  await audioToggle.click();
+  await expect(audioToggle).toHaveAttribute("aria-label", "Turn audio off", {
+    timeout: 10_000,
+  });
 }
 
 async function readMetric(locator: Locator) {
@@ -73,12 +82,15 @@ test.describe("live stream controls @stream-live", () => {
   test.describe.configure({ mode: "serial" });
 
   test.beforeEach(async ({ page }) => {
-    await seedLiveAuth(page);
+    await seedLiveAuthOnce(page);
   });
 
   test("audio + video stream reaches live stats", async ({ page }) => {
     await openLiveCamera(page);
+    await expect(page.getByTestId("stream-stats-panel")).toBeHidden();
+
     await startStream(page);
+    await startAudio(page);
 
     await waitForMetricAbove(page.getByTestId("camera-audio-frames"), 0);
     await ensureVideoFlow(page);
@@ -87,6 +99,7 @@ test.describe("live stream controls @stream-live", () => {
   test("camera off drives video stats to zero while audio keeps moving", async ({ page }) => {
     await openLiveCamera(page);
     await startStream(page);
+    await startAudio(page);
 
     const audioFrames = page.getByTestId("camera-audio-frames");
     const videoFps = page.getByTestId("camera-video-fps");
@@ -107,5 +120,72 @@ test.describe("live stream controls @stream-live", () => {
         message: "expected audio frames to continue increasing after camera off",
       })
       .toBeGreaterThan(audioFramesBeforeCameraOff);
+  });
+
+  test("camera off and audio state persist across page reload", async ({ page }) => {
+    await openLiveCamera(page);
+    await startStream(page);
+    await startAudio(page);
+
+    await expect(page.getByTestId("camera-power-toggle")).toHaveAttribute(
+      "aria-label",
+      "Turn camera off",
+    );
+    await expect(page.getByTestId("audio-power-toggle")).toHaveAttribute(
+      "aria-label",
+      "Turn audio off",
+    );
+
+    await page.getByTestId("camera-power-toggle").click();
+    await expect(page.getByTestId("camera-power-toggle")).toHaveAttribute(
+      "aria-label",
+      "Turn camera on",
+    );
+    await expect(page.getByTestId("stream-stats-panel")).toBeHidden();
+
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(page.getByText("[ONLINE]")).toBeVisible({ timeout: 60_000 });
+    await page.getByTestId("camera-feed-open").click();
+    await expect(page.getByTestId("camera-stream-toggle")).toBeVisible({ timeout: 30_000 });
+
+    await expect(page.getByTestId("stream-stats-panel")).toBeHidden();
+    await expect(page.getByTestId("camera-power-toggle")).toHaveAttribute(
+      "aria-label",
+      "Turn camera on",
+    );
+    await expect(page.getByTestId("camera-stream-toggle")).toHaveAttribute(
+      "title",
+      "Start Stream",
+    );
+    await expect(page.getByTestId("audio-power-toggle")).toHaveAttribute(
+      "aria-label",
+      "Turn audio off",
+      { timeout: 15_000 },
+    );
+
+    await page.getByTestId("audio-power-toggle").click();
+    await expect(page.getByTestId("audio-power-toggle")).toHaveAttribute(
+      "aria-label",
+      "Turn audio on",
+    );
+
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(page.getByText("[ONLINE]")).toBeVisible({ timeout: 60_000 });
+    await page.getByTestId("camera-feed-open").click();
+    await expect(page.getByTestId("camera-stream-toggle")).toBeVisible({ timeout: 30_000 });
+
+    await expect(page.getByTestId("stream-stats-panel")).toBeHidden();
+    await expect(page.getByTestId("camera-power-toggle")).toHaveAttribute(
+      "aria-label",
+      "Turn camera on",
+    );
+    await expect(page.getByTestId("camera-stream-toggle")).toHaveAttribute(
+      "title",
+      "Start Stream",
+    );
+    await expect(page.getByTestId("audio-power-toggle")).toHaveAttribute(
+      "aria-label",
+      "Turn audio on",
+    );
   });
 });
