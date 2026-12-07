@@ -23,19 +23,30 @@ import {
   XCircle
 } from "lucide-react";
 import type { Socket } from "socket.io-client";
-import type { ClientToServerEvents, DetectionFrame, ServerToClientEvents, TrackingTelemetry, WebTrackingCommand } from "../../shared/types";
+import type {
+  ClientToServerEvents,
+  DetectionFrame,
+  EntityMediaState,
+  ServerToClientEvents,
+  TrackingTelemetry,
+  WebTrackingCommand,
+} from "../../shared/types";
 import { getClassColor } from "../../shared/constants";
 import {
+  isMediaReleasePending,
   shouldResetVideoStats,
+  type MediaControlState,
   type PersistedMediaState,
 } from "../../lib";
 import {
   isRecordingSessionActive,
   selectRecordingStatusForEntity,
   useAudioStream,
+  useMediaReleaseRetry,
   useMediaState,
   useRecordingElapsed,
   type MediaStateUpdater,
+  type UseAudioStreamReturn,
   type UseRecordingStoreResult,
 } from "../../hooks";
 
@@ -75,7 +86,13 @@ interface CameraViewerProps {
   socket: RoboFleetSocket | null;
   onClose?: () => void;
   isAuthenticated?: boolean;
-  /** Entity whose shared recording session is controlled by this viewer. */
+  audioEnabled?: boolean;
+  audioState?: MediaControlState;
+  audioStream?: UseAudioStreamReturn;
+  onAudioChange?: (enabled: boolean) => void;
+  onForceDisconnect?: () => void;
+  trackingTargetMatches?: boolean;
+  /** Current fleet selection and target for shared recording controls. */
   recordingEntityId?: string | null;
   recordingStore?: UseRecordingStoreResult;
   /** Optional unified media state controlled by a parent page (e.g. RoboRoverControl). */
@@ -89,6 +106,12 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
   socket,
   onClose,
   isAuthenticated = true,
+  audioEnabled = false,
+  audioState: audioStateProp,
+  audioStream: audioStreamProp,
+  onAudioChange,
+  onForceDisconnect,
+  trackingTargetMatches = true,
   recordingEntityId,
   recordingStore,
   mediaState: mediaStateProp,
@@ -98,6 +121,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imgRef = useRef<HTMLImageElement>(new Image());
   const activeObjectUrlRef = useRef<string | null>(null);
+  const renderGenerationRef = useRef(0);
 
   const entityId = recordingEntityId ?? null;
   const isControlledMedia = mediaStateProp !== undefined;
@@ -108,16 +132,50 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
   } = useMediaState({
     socket,
     isConnected,
+    isAuthenticated,
     entityId,
     enabled: !isControlledMedia,
   });
   const effectiveMediaState = mediaStateProp ?? uncontrolledMediaState;
-  const effectiveCameraEnabled = effectiveMediaState.cameraEnabled;
-  const effectiveStreamEnabled = effectiveMediaState.streamEnabled;
-  const effectiveAudioEnabled = effectiveMediaState.audioEnabled;
-  const isStreamActive = effectiveCameraEnabled && effectiveStreamEnabled;
 
+  const [cameraReleaseState, setCameraReleaseState] = useState<"idle" | "stopping" | "unconfirmed">("idle");
+  const [streamReleaseState, setStreamReleaseState] = useState<"idle" | "stopping" | "unconfirmed">("idle");
+  const [localAudioReleaseState, setLocalAudioReleaseState] = useState<"idle" | "stopping" | "unconfirmed">("idle");
   const [videoEnabled, setVideoEnabled] = useState(true);
+
+  const cameraState: MediaControlState =
+    cameraReleaseState !== "idle"
+      ? cameraReleaseState
+      : effectiveMediaState.cameraEnabled
+        ? "on"
+        : "off";
+  const streamState: MediaControlState =
+    streamReleaseState !== "idle"
+      ? streamReleaseState
+      : effectiveMediaState.cameraEnabled && effectiveMediaState.streamEnabled
+        ? "on"
+        : "off";
+  const resolvedAudioState: MediaControlState =
+    audioStateProp ??
+    (localAudioReleaseState !== "idle"
+      ? localAudioReleaseState
+      : (effectiveMediaState.audioEnabled || audioEnabled)
+        ? "on"
+        : "off");
+
+  const streamStateRef = useRef<MediaControlState>("off");
+  streamStateRef.current = streamState;
+  const cameraStateRef = useRef<MediaControlState>("off");
+  cameraStateRef.current = cameraState;
+  const effectiveMediaStateRef = useRef(effectiveMediaState);
+  effectiveMediaStateRef.current = effectiveMediaState;
+  const resolvedAudioActive = resolvedAudioState === "on";
+  const streamActive = streamState === "on";
+  const cameraActive = cameraState === "on" || streamActive;
+  const mediaReady = isConnected && isAuthenticated && !!socket && !!recordingEntityId;
+  const mediaReadyRef = useRef(mediaReady);
+  mediaReadyRef.current = mediaReady;
+  const trackingReady = mediaReady && cameraActive && trackingTargetMatches;
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>("camera_with_detections");
   const [latestDetections, setLatestDetections] = useState<DetectionFrame | null>(null);
@@ -156,6 +214,8 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
   const lastRenderedFrameIdRef = useRef<number | null>(null);
   const lastRenderMetricsRef = useRef(Date.now());
   const streamDemandActiveRef = useRef(false);
+  const cameraDemandRef = useRef(false);
+  const prevRecordingEntityIdRef = useRef<string | null>(recordingEntityId ?? null);
   const lastVideoFrameAtRef = useRef<number | null>(null);
 
   const audioDebugEnabled = (
@@ -163,16 +223,16 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
       typeof window !== "undefined" &&
       new URLSearchParams(window.location.search).get("audioDebug") === "1"
   );
-  const {
-    activate: activateAudio,
-    reset: resetAudio,
-    contextState: audioContextState,
-    metrics: audioMetrics,
-  } = useAudioStream({
+  const localAudioStream = useAudioStream({
     socket,
-    enabled: isStreamActive && effectiveAudioEnabled,
+    enabled: mediaReady && resolvedAudioActive && !audioStreamProp,
     debugEnabled: audioDebugEnabled,
   });
+  const {
+    activate: activateAudio,
+    contextState: audioContextState,
+    metrics: audioMetrics,
+  } = audioStreamProp ?? localAudioStream;
 
   const applyMediaStateUpdate = useCallback(
     (updater: (prev: PersistedMediaState) => PersistedMediaState) => {
@@ -198,12 +258,25 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
     else if (!recordingActive) recordingStore.startRecording(recordingEntityId, "manual");
   };
 
-  const revokeActiveObjectUrl = () => {
+  const revokeActiveObjectUrl = useCallback(() => {
     if (activeObjectUrlRef.current) {
       URL.revokeObjectURL(activeObjectUrlRef.current);
       activeObjectUrlRef.current = null;
     }
-  };
+  }, []);
+
+  const clearRenderedCanvas = useCallback(() => {
+    renderGenerationRef.current += 1;
+    const image = imgRef.current;
+    image.onload = null;
+    image.onerror = null;
+    image.removeAttribute("src");
+    revokeActiveObjectUrl();
+    const canvas = canvasRef.current;
+    if (canvas) {
+      canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  }, [revokeActiveObjectUrl]);
 
   const normalizeVideoBytes = async (data: VideoFramePayload): Promise<Uint8Array> => {
     if (!data) {
@@ -235,7 +308,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
     }
   };
 
-  const resetVideoStats = () => {
+  const resetVideoStats = useCallback(() => {
     frameCountRef.current = 0;
     bytesReceivedRef.current = 0;
     lastFpsUpdateRef.current = Date.now();
@@ -264,59 +337,186 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
         receive_to_render_ms: 0,
       };
     });
-  };
+  }, []);
 
-  useEffect(() => {
-    return () => {
-      revokeActiveObjectUrl();
-    };
+  const resetDetectionStats = useCallback(() => {
+    detectionCountRef.current = 0;
+    lastDetectionFpsUpdateRef.current = Date.now();
+    setStats((previous) => {
+      if (
+        previous.detections_received === 0 &&
+        previous.detection_fps === 0 &&
+        previous.total_objects_detected === 0
+      ) {
+        return previous;
+      }
+      return {
+        ...previous,
+        detections_received: 0,
+        detection_fps: 0,
+        total_objects_detected: 0,
+      };
+    });
   }, []);
 
   useEffect(() => {
-    if (!socket || !isConnected || !isStreamActive) {
-      if (streamDemandActiveRef.current) {
-        // When socket is already disconnected, backend on_disconnect releases demand;
-        // avoid queueing stream_control: stop into Socket.IO's offline buffer.
-        if (socket?.connected) {
-          socket.emit("stream_control", {
-            command: "stop",
-            video_enabled: false,
-            target_fps: 15,
-          });
-        }
-        streamDemandActiveRef.current = false;
+    return () => {
+      if (
+        (cameraDemandRef.current ||
+          streamDemandActiveRef.current ||
+          isMediaReleasePending(cameraStateRef.current) ||
+          isMediaReleasePending(streamStateRef.current)) &&
+        socket?.connected &&
+        mediaReadyRef.current
+      ) {
+        socket.emit("camera_control", { command: "stop" });
       }
+      cameraDemandRef.current = false;
+      streamDemandActiveRef.current = false;
+      clearRenderedCanvas();
+    };
+  }, [clearRenderedCanvas, socket]);
+
+  useEffect(() => {
+    if (!mediaReady || !socket || socket.connected === false) {
+      streamDemandActiveRef.current = false;
+      cameraDemandRef.current = false;
+      setCameraReleaseState("idle");
+      setStreamReleaseState("idle");
+      setLocalAudioReleaseState("idle");
       return;
     }
 
-    if (!streamDemandActiveRef.current) {
+    if (streamActive && !streamDemandActiveRef.current) {
+      streamDemandActiveRef.current = true;
+      cameraDemandRef.current = true;
       socket.emit("stream_control", {
         command: "start",
         video_enabled: true,
         target_fps: 15,
       });
-      streamDemandActiveRef.current = true;
+    } else if (cameraState === "on" && !streamActive && !cameraDemandRef.current) {
+      cameraDemandRef.current = true;
+      socket.emit("camera_control", { command: "start" });
     }
+  }, [cameraState, mediaReady, socket, streamActive]);
 
-    return () => {
-      if (streamDemandActiveRef.current) {
-        if (socket.connected) {
-          socket.emit("stream_control", {
-            command: "stop",
-            video_enabled: false,
-            target_fps: 15,
-          });
-        }
+  useEffect(() => {
+    if (!socket || !mediaReady) return;
+    const handleMediaState = (state: EntityMediaState) => {
+      if (state.entity_id !== recordingEntityId) return;
+      if (!state.stream_enabled) {
+        setStreamReleaseState("idle");
+      }
+      if (!state.camera_enabled) {
+        setCameraReleaseState("idle");
+        setStreamReleaseState("idle");
+        cameraDemandRef.current = false;
         streamDemandActiveRef.current = false;
       }
+      if (!state.audio_enabled) {
+        setLocalAudioReleaseState("idle");
+      }
     };
-  }, [isConnected, socket, isStreamActive]);
+    const handleDisconnect = () => {
+      cameraDemandRef.current = false;
+      streamDemandActiveRef.current = false;
+      setCameraReleaseState("idle");
+      setStreamReleaseState("idle");
+      setLocalAudioReleaseState("idle");
+      setLatestDetections(null);
+      setTrackedDetections(null);
+      setTrackingTelemetry(null);
+      clearRenderedCanvas();
+    };
+    socket.on("media_state", handleMediaState);
+    socket.on("disconnect", handleDisconnect);
+    return () => {
+      socket.off("media_state", handleMediaState);
+      socket.off("disconnect", handleDisconnect);
+    };
+  }, [clearRenderedCanvas, mediaReady, recordingEntityId, socket]);
+
+  useEffect(() => {
+    const previousEntityId = prevRecordingEntityIdRef.current;
+    const nextEntityId = recordingEntityId ?? null;
+    prevRecordingEntityIdRef.current = nextEntityId;
+
+    if (!mediaReady || !socket?.connected || !nextEntityId) return;
+
+    const switchedEntity = previousEntityId !== null && previousEntityId !== nextEntityId;
+    const needsCameraStop =
+      isMediaReleasePending(cameraStateRef.current) ||
+      (switchedEntity && cameraDemandRef.current && !effectiveMediaStateRef.current.cameraEnabled);
+    const needsStreamStop =
+      isMediaReleasePending(streamStateRef.current) ||
+      (switchedEntity && streamDemandActiveRef.current && !effectiveMediaStateRef.current.streamEnabled);
+
+    if (needsCameraStop) {
+      cameraDemandRef.current = false;
+      streamDemandActiveRef.current = false;
+      socket.emit("camera_control", { command: "stop" });
+      setCameraReleaseState("stopping");
+      if (needsStreamStop) {
+        setStreamReleaseState("stopping");
+      }
+    } else if (needsStreamStop) {
+      streamDemandActiveRef.current = false;
+      socket.emit("stream_control", {
+        command: "stop",
+        video_enabled: false,
+        target_fps: 15,
+      });
+      setStreamReleaseState("stopping");
+    }
+  }, [mediaReady, recordingEntityId, socket]);
+
+  useMediaReleaseRetry(
+    streamState,
+    mediaReady && Boolean(socket?.connected),
+    () => {
+      socket?.emit("stream_control", {
+        command: "stop",
+        video_enabled: false,
+        target_fps: 15,
+      });
+    },
+    () => {
+      setStreamReleaseState((prev) => (prev === "stopping" ? "unconfirmed" : prev));
+    },
+  );
+
+  useMediaReleaseRetry(
+    cameraState,
+    mediaReady && Boolean(socket?.connected),
+    () => {
+      socket?.emit("camera_control", { command: "stop" });
+    },
+    () => {
+      setCameraReleaseState((prev) => (prev === "stopping" ? "unconfirmed" : prev));
+    },
+  );
+
+  useMediaReleaseRetry(
+    resolvedAudioState,
+    !audioStateProp && mediaReady && Boolean(socket?.connected),
+    () => {
+      socket?.emit("audio_control", { command: "stop" });
+    },
+    () => {
+      setLocalAudioReleaseState((prev) => (prev === "stopping" ? "unconfirmed" : prev));
+    },
+  );
+
+  useEffect(() => {
+    if (!audioStreamProp && mediaReady && resolvedAudioActive) void activateAudio();
+  }, [activateAudio, audioStreamProp, mediaReady, resolvedAudioActive]);
 
   useEffect(() => {
     const syncVideoStats = () => {
       if (shouldResetVideoStats({
-        streamEnabled: effectiveStreamEnabled,
-        cameraEnabled: effectiveCameraEnabled,
+        streamEnabled: streamActive,
+        cameraEnabled: cameraActive,
         lastFrameAtMs: lastVideoFrameAtRef.current,
         nowMs: Date.now(),
       })) {
@@ -329,7 +529,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
     const intervalId = window.setInterval(syncVideoStats, 250);
 
     return () => window.clearInterval(intervalId);
-  }, [effectiveStreamEnabled, effectiveCameraEnabled]);
+  }, [cameraActive, resetVideoStats, streamActive]);
 
   const trackedTargetId = trackingTelemetry?.target?.tracking_id;
 
@@ -456,11 +656,24 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
     drawDetections(ctx, detections, canvasWidth, canvasHeight, false);
   }, [drawDetections]);
 
+  const viewModeRef = useRef(viewMode);
+  viewModeRef.current = viewMode;
+  const latestDetectionsRef = useRef(latestDetections);
+  latestDetectionsRef.current = latestDetections;
+  const trackedDetectionsRef = useRef(trackedDetections);
+  trackedDetectionsRef.current = trackedDetections;
+  const drawDetectionsRef = useRef(drawDetections);
+  drawDetectionsRef.current = drawDetections;
+  const drawDetectionsOnlyRef = useRef(drawDetectionsOnly);
+  drawDetectionsOnlyRef.current = drawDetectionsOnly;
+
   // Handle video frames from Socket.IO
   useEffect(() => {
-    if (!socket || !isStreamActive) return;
+    if (!socket || !mediaReady || !streamActive || !videoEnabled) return;
+    let active = true;
 
     const handleVideoFrame = async (frame: Omit<JPEGVideoFrame, "data">, binaryData?: VideoFramePayload) => {
+      const frameGeneration = renderGenerationRef.current;
       lastVideoFrameAtRef.current = Date.now();
       const receivedAt = performance.now();
       setStats((prev) => ({
@@ -468,11 +681,12 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
         video_frames_received: prev.video_frames_received + 1,
       }));
 
-      if (!canvasRef.current || !videoEnabled) return;
+      if (!canvasRef.current) return;
 
       try {
         const payload = binaryData ?? (frame as Partial<JPEGVideoFrame>).data;
         const jpegData = await normalizeVideoBytes(payload);
+        if (!active || renderGenerationRef.current !== frameGeneration) return;
         assertJpegBytes(jpegData, frame.frame_id);
         bytesReceivedRef.current += jpegData.length;
 
@@ -484,6 +698,14 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
         // Load and render JPEG to canvas
         const img = imgRef.current;
         img.onload = () => {
+          if (
+            !active ||
+            renderGenerationRef.current !== frameGeneration ||
+            activeObjectUrlRef.current !== url
+          ) {
+            URL.revokeObjectURL(url);
+            return;
+          }
           if (canvasRef.current) {
             const ctx = canvasRef.current.getContext('2d');
             if (ctx) {
@@ -494,12 +716,15 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
                 canvasRef.current.height = frame.height;
               }
 
+              const currentViewMode = viewModeRef.current;
+              const currentDetections =
+                trackedDetectionsRef.current || latestDetectionsRef.current;
+
               // Render based on view mode
-              if (viewMode === "detections_only") {
+              if (currentViewMode === "detections_only") {
                 // Detections-only view: show only bounding boxes on dark background
-                const detectionsToShow = trackedDetections || latestDetections;
-                if (detectionsToShow && detectionsToShow.detections.length > 0) {
-                  drawDetectionsOnly(ctx, detectionsToShow, frame.width, frame.height);
+                if (currentDetections && currentDetections.detections.length > 0) {
+                  drawDetectionsOnlyRef.current(ctx, currentDetections, frame.width, frame.height);
                 } else {
                   // No detections - show empty grid
                   ctx.fillStyle = "#1a1a1a";
@@ -516,11 +741,8 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
 
                 // Draw detections overlay if view mode includes detections
                 // Prefer tracked detections (with IDs) over raw detections
-                if (viewMode === "camera_with_detections") {
-                  const detectionsToShow = trackedDetections || latestDetections;
-                  if (detectionsToShow) {
-                    drawDetections(ctx, detectionsToShow, frame.width, frame.height, true);
-                  }
+                if (currentViewMode === "camera_with_detections" && currentDetections) {
+                  drawDetectionsRef.current(ctx, currentDetections, frame.width, frame.height, true);
                 }
               }
 
@@ -610,6 +832,10 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
         };
 
         img.onerror = () => {
+          if (!active || renderGenerationRef.current !== frameGeneration) {
+            URL.revokeObjectURL(url);
+            return;
+          }
           renderErrorsRef.current++;
           console.error("❌ Failed to load JPEG image");
           if (activeObjectUrlRef.current === url) {
@@ -628,9 +854,11 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
     socket.on("video_frame", handleVideoFrame);
 
     return () => {
+      active = false;
+      clearRenderedCanvas();
       socket.off("video_frame", handleVideoFrame);
     };
-  }, [socket, isStreamActive, videoEnabled, viewMode, latestDetections, trackedDetections, drawDetections, drawDetectionsOnly]);
+  }, [socket, mediaReady, recordingEntityId, streamActive, videoEnabled, clearRenderedCanvas, revokeActiveObjectUrl]);
 
   useEffect(() => {
     setStats((previous) => ({
@@ -643,11 +871,28 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
     }));
   }, [audioContextState, audioMetrics]);
 
-  // Handle detection frames from Socket.IO
   useEffect(() => {
-    if (!socket || !isStreamActive) return;
+    clearRenderedCanvas();
+    lastVideoFrameAtRef.current = null;
+    resetVideoStats();
+  }, [clearRenderedCanvas, mediaReady, recordingEntityId, resetVideoStats, streamActive, videoEnabled]);
+
+  useEffect(() => {
+    setLatestDetections(null);
+    setTrackedDetections(null);
+    resetDetectionStats();
+  }, [recordingEntityId, resetDetectionStats, streamActive, trackingReady]);
+
+  useEffect(() => {
+    setTrackingTelemetry(null);
+  }, [recordingEntityId, trackingReady]);
+
+  // Handle detection and tracking telemetry independently of JPEG streaming.
+  useEffect(() => {
+    if (!socket || !trackingReady) return;
 
     const handleDetections = (detectionFrame: DetectionFrame) => {
+      if (!streamActive) return;
       setLatestDetections(detectionFrame);
 
       // Update detection stats
@@ -675,6 +920,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
     };
 
     const handleTrackedDetections = (detectionFrame: DetectionFrame) => {
+      if (!streamActive) return;
       setTrackedDetections(detectionFrame);
     };
 
@@ -691,59 +937,42 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
       socket.off("tracked_detections", handleTrackedDetections);
       socket.off("tracking_telemetry", handleTrackingTelemetry);
     };
-  }, [socket, isStreamActive]);
+  }, [socket, recordingEntityId, streamActive, trackingReady]);
 
-  const stopStreamDemand = () => {
-    if (!socket) return;
-
-    resetAudio();
-    if (streamDemandActiveRef.current) {
-      streamDemandActiveRef.current = false;
-      if (socket.connected) {
-        socket.emit("stream_control", {
-          command: "stop",
-          video_enabled: false,
-          target_fps: 15,
-        });
-      }
-    }
-    lastVideoFrameAtRef.current = null;
-    resetVideoStats();
-    console.log("Stream stopped");
-  };
-
-  // Stream control
   const toggleStream = () => {
-    if (!socket) return;
+    if (!mediaReady || !socket?.connected) return;
 
-    if (isStreamActive) {
-      stopStreamDemand();
-      applyMediaStateUpdate((prev) => ({
-        ...prev,
-        streamEnabled: false,
-      }));
-      return;
-    }
-
-    if (effectiveAudioEnabled) void activateAudio();
-    if (!effectiveCameraEnabled) {
-      socket.emit("camera_control", { command: "start" });
-    }
-    if (isConnected && !streamDemandActiveRef.current) {
+    if (streamState === "off") {
+      if (isMediaReleasePending(cameraState)) return;
+      if (!effectiveMediaState.cameraEnabled) {
+        socket.emit("camera_control", { command: "start" });
+      }
       streamDemandActiveRef.current = true;
+      cameraDemandRef.current = true;
       socket.emit("stream_control", {
         command: "start",
         video_enabled: true,
         target_fps: 15,
       });
+      applyMediaStateUpdate((prev) => ({
+        ...prev,
+        cameraEnabled: true,
+        streamEnabled: true,
+      }));
+      return;
     }
+
+    streamDemandActiveRef.current = false;
+    setStreamReleaseState("stopping");
+    socket.emit("stream_control", {
+      command: "stop",
+      video_enabled: false,
+      target_fps: 15,
+    });
     applyMediaStateUpdate((prev) => ({
       ...prev,
-      cameraEnabled: true,
-      streamEnabled: true,
+      streamEnabled: false,
     }));
-
-    console.log("Stream started");
   };
 
   const toggleVideo = () => {
@@ -752,68 +981,85 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
   };
 
   const toggleAudio = () => {
-    if (!socket) return;
-
-    const newState = !effectiveAudioEnabled;
-    const nextEnabled = onToggleAudio
-      ? onToggleAudio()
-      : toggleUncontrolledAudio()
-        ? newState
-        : effectiveAudioEnabled;
-
-    if (nextEnabled === effectiveAudioEnabled) {
+    if (!mediaReady || !socket?.connected) return;
+    if (onToggleAudio) {
+      const nextEnabled = onToggleAudio();
+      if (nextEnabled) void activateAudio();
       return;
     }
-
-    if (nextEnabled) {
-      void activateAudio();
-    } else {
-      resetAudio();
+    if (onAudioChange) {
+      if (resolvedAudioState === "off") {
+        void activateAudio();
+        onAudioChange(true);
+      } else {
+        onAudioChange(false);
+      }
+      return;
     }
-
-    console.log(nextEnabled ? "Audio enabled" : "Audio disabled");
+    if (localAudioReleaseState !== "idle") {
+      socket.emit("audio_control", { command: "stop" });
+      setLocalAudioReleaseState("stopping");
+      return;
+    }
+    const wasEnabled = effectiveMediaState.audioEnabled;
+    if (toggleUncontrolledAudio()) {
+      if (!wasEnabled) {
+        void activateAudio();
+      } else {
+        setLocalAudioReleaseState("stopping");
+      }
+    }
   };
 
   const toggleCamera = () => {
-    if (!socket) return;
+    if (!mediaReady || !socket?.connected) return;
 
-    const newState = !effectiveCameraEnabled;
-
-    if (!newState) {
-      stopStreamDemand();
-      lastVideoFrameAtRef.current = null;
-      resetVideoStats();
-      socket.emit("camera_control", { command: "stop" });
+    if (cameraState === "off" && streamState === "off") {
+      cameraDemandRef.current = true;
+      socket.emit("camera_control", { command: "start" });
       applyMediaStateUpdate((prev) => ({
         ...prev,
-        cameraEnabled: false,
-        streamEnabled: false,
+        cameraEnabled: true,
       }));
-      // Camera off → hard-off detection and tracking
-      if (pipelineState !== "Disabled") {
-        sendTrackingCommand({ command_type: "disable_detection" });
-      }
-      console.log("Camera disabled");
       return;
     }
 
-    if (effectiveAudioEnabled) void activateAudio();
-    socket.emit("camera_control", { command: "start" });
-    if (isConnected && !streamDemandActiveRef.current) {
-      streamDemandActiveRef.current = true;
+    streamDemandActiveRef.current = false;
+    setCameraReleaseState("stopping");
+    if (streamState !== "off") {
+      setStreamReleaseState("stopping");
+    }
+    socket.emit("camera_control", { command: "stop" });
+    applyMediaStateUpdate((prev) => ({
+      ...prev,
+      cameraEnabled: false,
+      streamEnabled: false,
+    }));
+  };
+
+  const retryPendingReleases = () => {
+    if (!mediaReady || !socket?.connected) return;
+    if (isMediaReleasePending(cameraState)) {
+      setCameraReleaseState("stopping");
+      socket.emit("camera_control", { command: "stop" });
+    } else if (isMediaReleasePending(streamState)) {
+      setStreamReleaseState("stopping");
       socket.emit("stream_control", {
-        command: "start",
-        video_enabled: true,
+        command: "stop",
+        video_enabled: false,
         target_fps: 15,
       });
     }
-    applyMediaStateUpdate((prev) => ({
-      ...prev,
-      cameraEnabled: true,
-      streamEnabled: true,
-    }));
-
-    console.log("Camera enabled");
+    if (isMediaReleasePending(resolvedAudioState)) {
+      if (onAudioChange) {
+        onAudioChange(false);
+      } else if (onToggleAudio) {
+        onToggleAudio();
+      } else {
+        setLocalAudioReleaseState("stopping");
+        socket.emit("audio_control", { command: "stop" });
+      }
+    }
   };
 
   const cycleViewMode = () => {
@@ -846,7 +1092,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
 
   // Tracking control functions
   const sendTrackingCommand = (command: WebTrackingCommand) => {
-    if (!socket) return;
+    if (!trackingReady || !socket?.connected) return;
     socket.emit("tracking_command", command);
   };
 
@@ -869,6 +1115,11 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
   };
 
   const selectTrackingTarget = (trackingId: number) => {
+    if (!trackingReady || !streamActive || viewMode === "camera" || !socket?.connected) return;
+    const currentDetections = trackedDetections || latestDetections;
+    if (!currentDetections?.detections.some((detection) => detection.tracking_id === trackingId)) {
+      return;
+    }
     sendTrackingCommand({
       command_type: "select_target",
       tracking_id: trackingId,
@@ -877,6 +1128,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
   };
 
   const clearTrackingTarget = () => {
+    if (!trackingReady || !socket?.connected || !trackingTelemetry?.target) return;
     sendTrackingCommand({
       command_type: "clear_target",
     });
@@ -885,7 +1137,17 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
 
   // Handle canvas click for target selection
   const handleCanvasClick = (event: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!canvasRef.current || !trackedDetections) return;
+    if (
+      !trackingReady ||
+      !streamActive ||
+      !videoEnabled ||
+      viewMode === "camera" ||
+      !socket?.connected ||
+      !canvasRef.current ||
+      !trackedDetections
+    ) {
+      return;
+    }
 
     const rect = canvasRef.current.getBoundingClientRect();
     const x = ((event.clientX - rect.left) / rect.width);
@@ -955,11 +1217,20 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
               <>
                 <button
                     onClick={toggleStream}
+                    disabled={!mediaReady}
                     className="p-2 bg-white/10 hover:bg-white/20 rounded-lg backdrop-blur-md transition"
-                    title={isStreamActive ? "Stop Stream" : "Start Stream"}
+                    title={
+                      streamState === "on"
+                        ? "Stop Stream"
+                        : streamState === "stopping"
+                          ? "Stopping Stream..."
+                          : streamState === "unconfirmed"
+                            ? "Retry Stop Stream"
+                            : "Start Stream"
+                    }
                     data-testid="camera-stream-toggle"
                 >
-                  {isStreamActive ? <Eye className="w-5 h-5" /> : <EyeOff className="w-5 h-5" />}
+                  {streamActive ? <Eye className="w-5 h-5" /> : <EyeOff className="w-5 h-5" />}
                 </button>
 
                 {recordingStore && recordingEntityId && (
@@ -980,19 +1251,35 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
                 <button
                     onClick={toggleCamera}
                     className="p-2 bg-white/10 hover:bg-white/20 rounded-lg backdrop-blur-md transition"
-                    title={effectiveCameraEnabled ? "Turn Camera Off" : "Turn Camera On"}
-                    aria-label={effectiveCameraEnabled ? "Turn camera off" : "Turn camera on"}
-                    disabled={!isConnected || !socket}
+                    title={
+                      cameraActive
+                        ? "Turn Camera Off"
+                        : cameraState === "stopping" || streamState === "stopping"
+                          ? "Stopping Camera..."
+                          : cameraState === "unconfirmed" || streamState === "unconfirmed"
+                            ? "Retry Camera Off"
+                            : "Turn Camera On"
+                    }
+                    aria-label={
+                      cameraActive
+                        ? "Turn camera off"
+                        : cameraState === "stopping" || streamState === "stopping"
+                          ? "Stopping camera"
+                          : cameraState === "unconfirmed" || streamState === "unconfirmed"
+                            ? "Retry turn camera off"
+                            : "Turn camera on"
+                    }
+                    disabled={!mediaReady}
                     data-testid="camera-power-toggle"
                 >
-                  <Power className={`w-5 h-5 ${!effectiveCameraEnabled ? "text-red-400" : "text-green-400"}`} />
+                  <Power className={`w-5 h-5 ${!cameraActive ? (isMediaReleasePending(cameraState) || isMediaReleasePending(streamState) ? "text-yellow-400" : "text-red-400") : "text-green-400"}`} />
                 </button>
 
                 <button
                     onClick={toggleVideo}
                     className="p-2 bg-white/10 hover:bg-white/20 rounded-lg backdrop-blur-md transition"
                     title={videoEnabled ? "Disable Video" : "Enable Video"}
-                    disabled={!isStreamActive}
+                    disabled={!streamActive}
                 >
                   <Camera className={`w-5 h-5 ${!videoEnabled ? "text-red-400" : ""}`} />
                 </button>
@@ -1000,12 +1287,32 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
                 <button
                     onClick={toggleAudio}
                     className="p-2 bg-white/10 hover:bg-white/20 rounded-lg backdrop-blur-md transition"
-                    title={effectiveAudioEnabled ? "Turn Audio Off" : "Turn Audio On"}
-                    aria-label={effectiveAudioEnabled ? "Turn audio off" : "Turn audio on"}
-                    disabled={!isConnected || !socket}
+                    title={
+                      resolvedAudioActive
+                        ? "Turn Audio Off"
+                        : resolvedAudioState === "stopping"
+                          ? "Stopping Audio..."
+                          : resolvedAudioState === "unconfirmed"
+                            ? "Retry Audio Off"
+                            : "Turn Audio On"
+                    }
+                    aria-label={
+                      resolvedAudioActive
+                        ? "Turn audio off"
+                        : resolvedAudioState === "stopping"
+                          ? "Stopping audio"
+                          : resolvedAudioState === "unconfirmed"
+                            ? "Retry turn audio off"
+                            : "Turn audio on"
+                    }
+                    disabled={!mediaReady}
                     data-testid="audio-power-toggle"
                 >
-                  {effectiveAudioEnabled ? <Volume2 className="w-5 h-5 text-green-400" /> : <VolumeX className="w-5 h-5 text-red-400" />}
+                  {resolvedAudioActive ? (
+                    <Volume2 className="w-5 h-5 text-green-400" />
+                  ) : (
+                    <VolumeX className={`w-5 h-5 ${isMediaReleasePending(resolvedAudioState) ? "text-yellow-400" : "text-red-400"}`} />
+                  )}
                 </button>
 
                 <button
@@ -1033,7 +1340,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
                     onClick={toggleDetection}
                     className="p-2 bg-white/10 hover:bg-white/20 rounded-lg backdrop-blur-md transition"
                     title={pipelineState === "Disabled" ? "Enable Detection" : "Disable Detection"}
-                    disabled={!isConnected || !effectiveCameraEnabled}
+                    disabled={!trackingReady}
                 >
                   <Scan className={`w-5 h-5 ${pipelineState !== "Disabled" ? "text-yellow-400" : "text-gray-400"}`} />
                 </button>
@@ -1047,7 +1354,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
                         ? "Enable Tracking"
                         : "Disable Tracking (→ Detection Only)"
                     }
-                    disabled={!isConnected || pipelineState === "Disabled"}
+                    disabled={!trackingReady || pipelineState === "Disabled"}
                 >
                   <Crosshair className={`w-5 h-5 ${
                       pipelineState === "Tracking" ? "text-green-400" :
@@ -1057,7 +1364,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
                   }`} />
                 </button>
 
-                {trackingTelemetry?.target && (
+                {trackingReady && trackingTelemetry?.target && (
                     <button
                         onClick={clearTrackingTarget}
                         className="p-2 bg-white/10 hover:bg-white/20 rounded-lg backdrop-blur-md transition"
@@ -1081,7 +1388,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
         </div>
 
         {/* Pipeline state badge */}
-        {isStreamActive && (
+        {(streamActive || (cameraActive && trackingReady && pipelineState !== "Disabled")) && (
             <div className="absolute top-4 left-1/2 transform -translate-x-1/2 flex flex-col items-center gap-1">
               <div className={`px-4 py-2 rounded-full backdrop-blur-md text-xs font-semibold flex items-center gap-2 ${
                 pipelineState === "Tracking" ? "bg-green-500/20 text-green-300" :
@@ -1111,8 +1418,37 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
           </div>
         )}
 
+        {/* Unconfirmed release status */}
+        {(cameraState === "unconfirmed" || streamState === "unconfirmed" || resolvedAudioState === "unconfirmed") && (
+          <div
+            className="absolute top-14 left-4 right-16 z-20 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-yellow-400/50 bg-yellow-950/90 px-3 py-2 text-xs text-yellow-100 shadow-lg"
+            role="status"
+            data-testid="media-release-unconfirmed"
+          >
+            <span>Release unconfirmed — stop may have been dropped or another client is active.</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={retryPendingReleases}
+                className="rounded bg-yellow-500/30 px-2 py-1 font-semibold hover:bg-yellow-500/40"
+              >
+                Retry Stop
+              </button>
+              {onForceDisconnect && (
+                <button
+                  type="button"
+                  onClick={onForceDisconnect}
+                  className="rounded bg-red-500/30 px-2 py-1 font-semibold text-red-100 hover:bg-red-500/40"
+                >
+                  Disconnect
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Stats overlay */}
-        {isStreamActive && (
+        {(streamActive || resolvedAudioState !== "off") && (
             <div className="absolute bottom-4 left-4 flex items-end">
               {/* Stats panel */}
               {showStats && (
@@ -1127,6 +1463,9 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
                       <span className="text-gray-400">Video:</span>
                     </div>
                     <span className="font-mono text-blue-300" data-testid="camera-video-fps">{stats.video_fps.toFixed(1)} fps</span>
+
+                    <span className="text-gray-400 col-start-1">Frames:</span>
+                    <span className="font-mono text-blue-300" data-testid="camera-video-frames">{stats.video_frames_received} frames</span>
 
                     <span className="text-gray-400 col-start-1">Bitrate:</span>
                     <span className="font-mono text-blue-300" data-testid="camera-video-bitrate">{stats.video_bitrate_kbps.toFixed(0)} kbps</span>
@@ -1207,7 +1546,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
         )}
 
         {/* Tracking status panel */}
-        {trackingTelemetry && pipelineState !== "Disabled" && (
+        {trackingReady && trackingTelemetry && pipelineState !== "Disabled" && (
             <div className="absolute bottom-4 right-14 flex items-start">
               {/* Tracking panel */}
               {/* Toggle button */}
@@ -1277,7 +1616,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
         )}
 
         {/* Detection list panel */}
-        {viewMode !== "camera" && (trackedDetections || latestDetections) && (
+        {trackingReady && streamActive && videoEnabled && viewMode !== "camera" && (trackedDetections || latestDetections) && (
             <div className="absolute top-4 left-4 flex items-start">
               {/* Detection panel */}
               {showDetections && (
@@ -1296,7 +1635,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
                             isTracked ? "bg-green-500/30" : "bg-white/10 hover:bg-white/20"
                           }`}
                           style={{ borderLeft: `3px solid ${isTracked ? "#00ff00" : getClassColor(detection.class_name)}` }}
-                          onClick={() => detection.tracking_id && selectTrackingTarget(detection.tracking_id)}
+                          onClick={() => detection.tracking_id !== undefined && selectTrackingTarget(detection.tracking_id)}
                         >
                           <div className="flex items-center gap-2">
                             {detection.tracking_id !== undefined && (

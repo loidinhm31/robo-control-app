@@ -55,6 +55,9 @@ export const useAudioStream = ({
   const clockOffsetRef = useRef<number | null>(null);
   const clockOffsetStreamIdRef = useRef<string | null>(null);
   const firstDropWarnedRef = useRef(false);
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
+  const epochRef = useRef(0);
   const [contextState, setContextState] = useState<AudioPlaybackState>("uninitialized");
   const [metrics, setMetrics] = useState(() => metricsRef.current.snapshot());
   const [volume, setVolumeState] = useState(1);
@@ -104,8 +107,9 @@ export const useAudioStream = ({
         });
         context.onstatechange = () => {
           setContextState(context.state);
-          if (context.state === "running") schedulerRef.current?.resume();
-          else {
+          if (context.state === "running" && enabledRef.current) {
+            schedulerRef.current?.resume();
+          } else {
             schedulerRef.current?.suspend();
             metricsRef.current.recordPlayback(0, 0, 0);
             setMetrics(metricsRef.current.snapshot());
@@ -116,8 +120,9 @@ export const useAudioStream = ({
 
       const context = contextRef.current;
       if (context.state === "suspended") await context.resume();
+      if (contextRef.current !== context) return;
       setContextState(context.state);
-      if (context.state === "running") schedulerRef.current?.resume();
+      if (context.state === "running" && enabledRef.current) schedulerRef.current?.resume();
     } catch (error) {
       if (pendingContext) closeAudioContext(pendingContext);
       console.error("Failed to activate audio playback", error);
@@ -126,6 +131,7 @@ export const useAudioStream = ({
   }, [volume]);
 
   const reset = useCallback((): void => {
+    epochRef.current++;
     schedulerRef.current?.suspend();
     metricsRef.current.reset();
     lastMetricsPublishRef.current = 0;
@@ -144,6 +150,7 @@ export const useAudioStream = ({
 
   useEffect(() => {
     if (!enabled) {
+      epochRef.current++;
       schedulerRef.current?.suspend();
       return;
     }
@@ -168,15 +175,21 @@ export const useAudioStream = ({
     let active = true;
     let pendingDecodes = 0;
     let frameSequence = Promise.resolve();
+    const epochCounter = epochRef;
     clockOffsetRef.current = null;
     clockOffsetStreamIdRef.current = null;
     firstDropWarnedRef.current = false;
 
-    const processFrame = async (frame: AudioFrameEvent, binary?: AudioBinaryPayload): Promise<void> => {
+    const processFrame = async (
+      frame: AudioFrameEvent,
+      binary: AudioBinaryPayload | undefined,
+      frameEpoch: number,
+    ): Promise<void> => {
+      if (!active || !enabledRef.current || frameEpoch !== epochRef.current) return;
       const receivedAt = performance.now();
       try {
         const normalized = await normalizeAudioFrame(frame, binary);
-        if (!active) return;
+        if (!active || !enabledRef.current || frameEpoch !== epochRef.current) return;
         metricsRef.current.recordFrame(normalized, receivedAt, Date.now());
         const context = contextRef.current;
         const scheduler = schedulerRef.current;
@@ -198,6 +211,7 @@ export const useAudioStream = ({
             // resume() rejected (e.g. context closed) — fall through to drop
           }
         }
+        if (!active || !enabledRef.current || frameEpoch !== epochRef.current) return;
         // After a potential resume, re-check state. The onstatechange handler
         // may not have fired yet (DOM events are queued as tasks), so
         // explicitly un-suspend the scheduler to avoid a false "suspended" drop.
@@ -251,8 +265,10 @@ export const useAudioStream = ({
         }
         metricsRef.current.recordPlayback(result.activeSources, result.horizonMs, result.horizonMs);
       } catch {
+        if (!active || !enabledRef.current || frameEpoch !== epochRef.current) return;
         metricsRef.current.recordInvalidFrame();
       }
+      if (!active || !enabledRef.current || frameEpoch !== epochRef.current) return;
       publishMetrics();
     };
 
@@ -262,13 +278,21 @@ export const useAudioStream = ({
         publishMetrics();
         return;
       }
+      const frameEpoch = epochRef.current;
       pendingDecodes++;
       frameSequence = frameSequence
-        .then(() => processFrame(frame, binary))
-        .catch(() => metricsRef.current.recordInvalidFrame())
+        .then(() => processFrame(frame, binary, frameEpoch))
+        .catch(() => {
+          if (active && enabledRef.current && frameEpoch === epochRef.current) {
+            metricsRef.current.recordInvalidFrame();
+          }
+        })
         .finally(() => { pendingDecodes = Math.max(0, pendingDecodes - 1); });
     };
     const handleDisconnect = (): void => {
+      epochRef.current++;
+      clockOffsetRef.current = null;
+      clockOffsetStreamIdRef.current = null;
       schedulerRef.current?.reset();
       metricsRef.current.recordTimelineReset();
       metricsRef.current.recordPlayback(0, 0, 0);
@@ -279,6 +303,7 @@ export const useAudioStream = ({
     socket.on("disconnect", handleDisconnect);
     return () => {
       active = false;
+      epochCounter.current++;
       socket.off("audio_frame", handleFrame);
       socket.off("disconnect", handleDisconnect);
       schedulerRef.current?.reset();

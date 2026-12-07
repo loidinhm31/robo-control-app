@@ -134,13 +134,15 @@ export type AudioFrameEvent =
   | OriginAudioFrameEvent
   | BrowserAudioFrameMetadata;
 
-export interface MediaState {
+export interface EntityMediaState {
   entity_id: string;
   camera_enabled: boolean;
   stream_enabled: boolean;
   audio_enabled: boolean;
   updated_at_ms: number;
 }
+
+export type MediaState = EntityMediaState;
 
 export interface ServerToClientEvents {
   auth_token: (token: string) => void;
@@ -201,6 +203,7 @@ export interface ClientToServerEvents {
   stream_control: (control: {
     command: "start" | "stop";
     video_enabled: boolean;
+    audio_enabled?: boolean;
     target_fps?: number;
   }) => void;
   audio_control: (control: { command: "start" | "stop" }) => void;

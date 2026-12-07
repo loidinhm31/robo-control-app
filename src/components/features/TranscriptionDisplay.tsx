@@ -8,9 +8,12 @@ interface TranscriptionDisplayProps {
   transcriptions: readonly SpeechTranscription[];
   sttStatus: SttStatus | null;
   isAudioActive: boolean;
+  audioReleaseState?: "idle" | "stopping" | "unconfirmed";
   maxHistory?: number;
   onStartAudio?: () => void;
   onStopAudio?: () => void;
+  onRetryStopAudio?: () => void;
+  onForceDisconnect?: () => void;
 }
 
 function confidenceColor(confidence: number | null | undefined): string {
@@ -35,9 +38,12 @@ export const TranscriptionDisplay: React.FC<TranscriptionDisplayProps> = ({
   transcriptions,
   sttStatus,
   isAudioActive,
+  audioReleaseState = "idle",
   maxHistory = 5,
   onStartAudio,
   onStopAudio,
+  onRetryStopAudio,
+  onForceDisconnect,
 }) => {
   const [isVisible, setIsVisible] = useState(false);
   const roverHistory = transcriptions
@@ -72,7 +78,7 @@ export const TranscriptionDisplay: React.FC<TranscriptionDisplayProps> = ({
       isVisible={isVisible}
       onToggleVisible={() => setIsVisible(!isVisible)}
       collapsedContent={collapsedContent}
-      initialPosition={{ x: 0, y: 64 }}
+      initialPosition={{ x: 0, y: 120 }}
       anchor="top-right"
       maxHeight="50vh"
       className="!max-w-xs"
@@ -95,17 +101,59 @@ export const TranscriptionDisplay: React.FC<TranscriptionDisplayProps> = ({
 
         {onStartAudio && onStopAudio && (
           <button
-            onClick={isAudioActive ? onStopAudio : onStartAudio}
+            onClick={
+              audioReleaseState !== "idle"
+                ? (onRetryStopAudio ?? onStopAudio)
+                : isAudioActive
+                  ? onStopAudio
+                  : onStartAudio
+            }
             className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide transition-all ${
-              isAudioActive
-                ? "bg-red-500/20 text-red-400 hover:bg-red-500/30"
-                : "bg-green-500/20 text-green-400 hover:bg-green-500/30"
+              audioReleaseState !== "idle"
+                ? "bg-yellow-500/20 text-yellow-300 hover:bg-yellow-500/30"
+                : isAudioActive
+                  ? "bg-red-500/20 text-red-400 hover:bg-red-500/30"
+                  : "bg-green-500/20 text-green-400 hover:bg-green-500/30"
             }`}
           >
-            Rover audio {isAudioActive ? "Stop" : "Start"}
+            {audioReleaseState === "stopping"
+              ? "Rover audio Stopping..."
+              : audioReleaseState === "unconfirmed"
+                ? "Retry audio Stop"
+                : `Rover audio ${isAudioActive ? "Stop" : "Start"}`}
           </button>
         )}
       </div>
+
+      {audioReleaseState === "unconfirmed" && (
+        <div
+          className="flex items-center justify-between gap-2 px-2.5 py-1.5 border-b border-yellow-500/30 bg-yellow-500/10 text-[10px] text-yellow-200"
+          role="status"
+          data-testid="audio-release-unconfirmed"
+        >
+          <span>Audio release unconfirmed</span>
+          <div className="flex items-center gap-1.5">
+            {(onRetryStopAudio ?? onStopAudio) && (
+              <button
+                type="button"
+                onClick={onRetryStopAudio ?? onStopAudio}
+                className="px-1.5 py-0.5 rounded bg-yellow-500/20 hover:bg-yellow-500/30 font-semibold"
+              >
+                Retry
+              </button>
+            )}
+            {onForceDisconnect && (
+              <button
+                type="button"
+                onClick={onForceDisconnect}
+                className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-200 hover:bg-red-500/30 font-semibold"
+              >
+                Disconnect
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {latest && (
         <div

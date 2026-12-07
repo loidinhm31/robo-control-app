@@ -88,7 +88,7 @@ export const DraggablePanel: React.FC<DraggablePanelProps> = ({
     return (
       <div
         ref={panelRef}
-        className={`fixed z-40 ${centerX}`}
+        className={`fixed z-50 ${centerX}`}
         style={positionStyle}
         onMouseDown={handleMouseDown}
         onTouchStart={handleTouchStart}
@@ -123,7 +123,7 @@ export const DraggablePanel: React.FC<DraggablePanelProps> = ({
   return (
     <div
       ref={panelRef}
-      className={`fixed z-40 ${centerX}`}
+      className={`fixed z-50 ${centerX}`}
       style={positionStyle}
       onMouseDown={handleMouseDown}
       onTouchStart={handleTouchStart}

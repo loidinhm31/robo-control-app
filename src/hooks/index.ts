@@ -45,6 +45,7 @@ export {
   useAudioStream,
   type UseAudioStreamReturn,
 } from "./use-audio-stream";
+export { useMediaReleaseRetry } from "./use-media-release-retry";
 
 export {
   useBrowserVoiceCapture,

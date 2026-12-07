@@ -10,11 +10,60 @@ import type { UseRecordingStoreResult } from "../../hooks";
 import { EMPTY_STATE } from "../../hooks/recording-store-types";
 import { CameraViewer as CameraViewerBase } from "./CameraViewer";
 
-const CameraViewer: React.FC<React.ComponentProps<typeof CameraViewerBase>> = (props) => (
-  <CameraViewerBase {...props} isAuthenticated={props.isAuthenticated ?? true} />
+type ViewerProps = React.ComponentProps<typeof CameraViewerBase>;
+const CameraViewer: React.FC<
+  Omit<ViewerProps, "isAuthenticated" | "audioEnabled" | "trackingTargetMatches"> &
+  Partial<Pick<ViewerProps, "isAuthenticated" | "audioEnabled" | "trackingTargetMatches">>
+> = ({ isAuthenticated = true, audioEnabled = false, trackingTargetMatches = true, ...props }) => (
+  <CameraViewerBase trackingTargetMatches={trackingTargetMatches} {...props} isAuthenticated={isAuthenticated} audioEnabled={audioEnabled} />
 );
 
-type Listener = (payload: unknown) => void;
+function canvasContextFixture() {
+  const clearRect = vi.fn();
+  const drawImage = vi.fn();
+  const ctx = {
+    clearRect,
+    drawImage,
+    fillRect: vi.fn(),
+    strokeRect: vi.fn(),
+    beginPath: vi.fn(),
+    moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    stroke: vi.fn(),
+    arc: vi.fn(),
+    fill: vi.fn(),
+    fillText: vi.fn(),
+    measureText: vi.fn(() => ({ width: 20 })),
+    setLineDash: vi.fn(),
+    fillStyle: "",
+    strokeStyle: "",
+    lineWidth: 1,
+    font: "",
+    textAlign: "left",
+  } as unknown as CanvasRenderingContext2D;
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx);
+  return { clearRect, drawImage, ctx };
+}
+
+const jpegFramePayload = () => new Uint8Array([0xff, 0xd8, 0x00, 0xd9]);
+
+const detectionFrame = (frameId: number, trackingId = 7) => ({
+  frame_id: frameId,
+  timestamp: 1_720_000_000_000 + frameId,
+  width: 640,
+  height: 480,
+  detections: [
+    {
+      bbox: { x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.5 },
+      class_id: 0,
+      class_name: "person",
+      confidence: 0.92,
+      tracking_id: trackingId,
+    },
+  ],
+});
+
+type Listener = (...args: unknown[]) => void;
 
 function socketFixture(connected = true) {
   const listeners = new Map<string, Set<Listener>>();
@@ -33,10 +82,8 @@ function socketFixture(connected = true) {
       return socket;
     }),
   } as unknown as Socket & { connected: boolean };
-  const dispatch = (event: string, payload: unknown) => {
-    for (const listener of listeners.get(event) ?? []) {
-      listener(payload);
-    }
+  const dispatch = (event: string, ...args: unknown[]) => {
+    for (const listener of listeners.get(event) ?? []) listener(...args);
   };
   return { socket, emit, dispatch };
 }
@@ -69,17 +116,7 @@ function recordingStoreFixture(active: boolean) {
 }
 
 function resetLocalStorage(): void {
-  const existing = globalThis.localStorage as Storage | undefined;
-  if (
-    existing &&
-    typeof existing.clear === "function" &&
-    typeof existing.getItem === "function" &&
-    typeof existing.setItem === "function"
-  ) {
-    existing.clear();
-    return;
-  }
-
+  // Always install a fresh in-memory Storage so parallel workers do not share Node's --localstorage-file.
   const store = new Map<string, string>();
   const polyfill: Storage = {
     get length() {
@@ -122,6 +159,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   resetLocalStorage();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -178,6 +216,72 @@ describe("CameraViewer media controls", () => {
     expect(fixture.emit).not.toHaveBeenCalledWith("audio_control", expect.anything());
   });
 
+  it("waits for authentication and a rover selection, then starts only on request", () => {
+    const fixture = socketFixture();
+    const { rerender, unmount } = render(
+      <CameraViewer isConnected isAuthenticated={false} recordingEntityId="rover-a" socket={fixture.socket} />,
+    );
+    const streamButton = screen.getByTestId("camera-stream-toggle") as HTMLButtonElement;
+    expect(streamButton.disabled).toBe(true);
+
+    rerender(<CameraViewer isConnected socket={fixture.socket} />);
+    expect(streamButton.disabled).toBe(true);
+
+    rerender(<CameraViewer isConnected recordingEntityId="rover-a" socket={fixture.socket} />);
+    expect(streamButton.disabled).toBe(false);
+    expect(fixture.emit).not.toHaveBeenCalled();
+    fireEvent.click(streamButton);
+    expect(fixture.emit).toHaveBeenCalledWith("stream_control", {
+      command: "start",
+      video_enabled: true,
+      target_fps: 15,
+    });
+    unmount();
+    expect(fixture.emit.mock.calls.at(-1)).toEqual(["camera_control", { command: "stop" }]);
+  });
+
+  it("does not let aggregate rover media snapshots change this viewer's demand", () => {
+    const fixture = socketFixture();
+    render(<CameraViewer isConnected recordingEntityId="rover-a" socket={fixture.socket} />);
+    const streamButton = screen.getByTestId("camera-stream-toggle");
+    act(() => fixture.dispatch("media_state", {
+      entity_id: "rover-a", camera_enabled: true, stream_enabled: true, audio_enabled: true, updated_at_ms: Date.now(),
+    }));
+    expect(streamButton.title).toBe("Start Stream");
+    expect(fixture.emit).not.toHaveBeenCalled();
+
+    fireEvent.click(streamButton);
+    // Foreign-entity media_state must not drop this viewer's demand.
+    act(() => fixture.dispatch("media_state", {
+      entity_id: "rover-b", camera_enabled: false, stream_enabled: false, audio_enabled: false, updated_at_ms: Date.now(),
+    }));
+    expect(streamButton.title).toBe("Stop Stream");
+    expect(fixture.emit.mock.calls.map(([event, payload]) => [event, (payload as { command: string }).command])).toEqual([
+      ["camera_control", "start"],
+      ["stream_control", "start"],
+    ]);
+  });
+
+  it("drops video requests on disconnect and starts the next session idle when not persisted", () => {
+    const fixture = socketFixture();
+    const { rerender } = render(
+      <CameraViewer isConnected recordingEntityId="rover-a" socket={fixture.socket} />,
+    );
+    const streamButton = screen.getByTestId("camera-stream-toggle");
+    fireEvent.click(streamButton);
+    fireEvent.click(streamButton);
+    act(() => fixture.dispatch("media_state", {
+      entity_id: "rover-a", camera_enabled: false, stream_enabled: false, audio_enabled: false, updated_at_ms: Date.now(),
+    }));
+    fixture.emit.mockClear();
+    fixture.socket.connected = false;
+    rerender(<CameraViewer isConnected={false} recordingEntityId="rover-a" socket={fixture.socket} />);
+    fixture.socket.connected = true;
+    rerender(<CameraViewer isConnected recordingEntityId="rover-a" socket={fixture.socket} />);
+    expect(streamButton.title).toBe("Start Stream");
+    expect(fixture.emit).not.toHaveBeenCalled();
+  });
+
   it("disables camera and audio controls until a socket is available", () => {
     const recording = recordingStoreFixture(false);
     render(
@@ -207,16 +311,16 @@ describe("CameraViewer media controls", () => {
 
     fireEvent.click(screen.getByTestId("camera-power-toggle"));
 
-    expect(first.emit.mock.calls.slice(-2)).toEqual([
-      ["stream_control", { command: "stop", video_enabled: false, target_fps: 15 }],
-      ["camera_control", { command: "stop" }],
-    ]);
+    expect(first.emit).toHaveBeenLastCalledWith("camera_control", { command: "stop" });
     expect(readMediaState("rover-a")).toEqual({
       cameraEnabled: false,
       streamEnabled: false,
       audioEnabled: false,
     });
 
+    act(() => first.dispatch("media_state", {
+      entity_id: "rover-a", camera_enabled: false, stream_enabled: false, audio_enabled: false, updated_at_ms: Date.now(),
+    }));
     unmount();
 
     const second = socketFixture();
@@ -242,7 +346,7 @@ describe("CameraViewer media controls", () => {
       <CameraViewer isConnected socket={first.socket} recordingEntityId="rover-a" />,
     );
 
-    fireEvent.click(screen.getByTestId("camera-power-toggle"));
+    fireEvent.click(screen.getByTestId("camera-stream-toggle"));
 
     expect(first.emit).toHaveBeenCalledWith("camera_control", { command: "start" });
     expect(first.emit).toHaveBeenCalledWith("stream_control", {
@@ -283,22 +387,85 @@ describe("CameraViewer media controls", () => {
     });
   });
 
-  it("stops the active stream before stopping the camera", () => {
-    writeMediaState("rover-a", {
-      cameraEnabled: true,
-      streamEnabled: true,
-      audioEnabled: false,
-    });
+  it("releases both camera and JPEG in one action after confirmation without stopping audio or tracking", () => {
     const fixture = socketFixture();
-    render(<CameraViewer isConnected socket={fixture.socket} recordingEntityId="rover-a" />);
+    const { unmount } = render(
+      <CameraViewer isConnected recordingEntityId="rover-a" socket={fixture.socket} />,
+    );
 
     fireEvent.click(screen.getByTestId("camera-stream-toggle"));
+    fixture.emit.mockClear();
     fireEvent.click(screen.getByTestId("camera-power-toggle"));
 
-    expect(fixture.emit.mock.calls.slice(-2)).toEqual([
-      ["stream_control", { command: "stop", video_enabled: false, target_fps: 15 }],
-      ["camera_control", { command: "stop" }],
-    ]);
+    expect(fixture.emit.mock.calls).toEqual([["camera_control", { command: "stop" }]]);
+    // Unconfirmed Stop stays in pending state rather than falsely showing Off.
+    expect(screen.getByTestId("camera-power-toggle").getAttribute("aria-label")).toBe("Stopping camera");
+    expect(screen.getByTestId("camera-stream-toggle").title).toBe("Stopping Stream...");
+
+    act(() => fixture.dispatch("media_state", {
+      entity_id: "rover-a",
+      camera_enabled: false,
+      stream_enabled: false,
+      audio_enabled: false,
+      updated_at_ms: Date.now(),
+    }));
+    expect(screen.getByTestId("camera-power-toggle").getAttribute("aria-label")).toBe("Turn camera on");
+    expect(screen.getByTestId("camera-stream-toggle").title).toBe("Start Stream");
+
+    fixture.emit.mockClear();
+    unmount();
+    expect(fixture.emit).not.toHaveBeenCalled();
+  });
+
+  it("preserves cleanup marker, retries, and shows unconfirmed release when stop is dropped or another consumer stays active", () => {
+    vi.useFakeTimers();
+    const fixture = socketFixture();
+    const onForceDisconnect = vi.fn();
+    const { unmount } = render(
+      <CameraViewer
+        isConnected
+        recordingEntityId="rover-a"
+        socket={fixture.socket}
+        onForceDisconnect={onForceDisconnect}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("camera-stream-toggle"));
+    fixture.emit.mockClear();
+    fireEvent.click(screen.getByTestId("camera-power-toggle"));
+
+    // Media state for a different rover must not confirm rover-a's stop.
+    act(() => fixture.dispatch("media_state", {
+      entity_id: "rover-b",
+      camera_enabled: false,
+      stream_enabled: false,
+      audio_enabled: false,
+      updated_at_ms: Date.now(),
+    }));
+    expect(screen.getByTestId("camera-power-toggle").getAttribute("aria-label")).toBe("Stopping camera");
+
+    // Another consumer keeps capture active on rover-a: aggregate true cannot confirm this socket's stop.
+    act(() => fixture.dispatch("media_state", {
+      entity_id: "rover-a",
+      camera_enabled: true,
+      stream_enabled: true,
+      audio_enabled: false,
+      updated_at_ms: Date.now(),
+    }));
+    expect(screen.getByTestId("camera-power-toggle").getAttribute("aria-label")).toBe("Stopping camera");
+
+    // Bounded retries run, then explicit unconfirmed banner offers retry and disconnect.
+    act(() => { vi.advanceTimersByTime(1_300); });
+    expect(fixture.emit.mock.calls.filter(([event]) => event === "camera_control").length).toBeGreaterThanOrEqual(3);
+    expect(screen.getByTestId("media-release-unconfirmed")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    expect(onForceDisconnect).toHaveBeenCalledTimes(1);
+
+    // Panel close while unconfirmed still attempts a final stop release.
+    fixture.emit.mockClear();
+    unmount();
+    expect(fixture.emit.mock.calls).toEqual([["camera_control", { command: "stop" }]]);
   });
 
   it("toggles stream ON/OFF and ensures cameraEnabled is persisted when starting stream", () => {
@@ -356,6 +523,9 @@ describe("CameraViewer media controls", () => {
     fireEvent.click(screen.getByTestId("audio-power-toggle"));
     expect(second.emit).toHaveBeenCalledWith("audio_control", { command: "stop" });
     expect(readMediaState("rover-a").audioEnabled).toBe(false);
+    act(() => second.dispatch("media_state", {
+      entity_id: "rover-a", camera_enabled: false, stream_enabled: false, audio_enabled: false, updated_at_ms: Date.now(),
+    }));
     unmountSecond();
 
     const third = socketFixture();
@@ -496,12 +666,8 @@ describe("CameraViewer media controls", () => {
   });
 
   it("keeps supported camera and audio controls available while recording transitions", () => {
-    writeMediaState("rover-a", {
-      cameraEnabled: true,
-      streamEnabled: true,
-      audioEnabled: true,
-    });
     const fixture = socketFixture();
+    const onAudioChange = vi.fn();
     const pending = recordingStoreFixture(false);
     pending.store.state.pendingSessions = new Map([["rover-a", "start-request"]]);
 
@@ -509,6 +675,7 @@ describe("CameraViewer media controls", () => {
       <CameraViewer
         isConnected
         socket={fixture.socket}
+        onAudioChange={onAudioChange}
         recordingEntityId="rover-a"
         recordingStore={pending.store}
       />,
@@ -522,8 +689,199 @@ describe("CameraViewer media controls", () => {
     fireEvent.click(cameraButton);
     fireEvent.click(audioButton);
 
-    expect(fixture.emit).toHaveBeenCalledWith("camera_control", { command: "stop" });
-    expect(fixture.emit).toHaveBeenCalledWith("audio_control", { command: "stop" });
+    expect(fixture.emit).toHaveBeenCalledWith("camera_control", { command: "start" });
+    expect(onAudioChange).toHaveBeenCalledWith(true);
     expect(fixture.emit).not.toHaveBeenCalledWith("recording_command", expect.anything());
+  });
+});
+
+describe("CameraViewer tracking and canvas lifecycle", () => {
+  it("keeps camera-only detection and tracking controls in sync without JPEG streaming", () => {
+    const fixture = socketFixture();
+    render(<CameraViewer isConnected recordingEntityId="rover-a" socket={fixture.socket} />);
+
+    fireEvent.click(screen.getByTestId("camera-power-toggle"));
+    const detectBtn = screen.getByTitle("Enable Detection") as HTMLButtonElement;
+    expect(detectBtn.disabled).toBe(false);
+    fireEvent.click(detectBtn);
+    expect(fixture.emit).toHaveBeenCalledWith("tracking_command", {
+      command_type: "enable_detection",
+    });
+
+    act(() => fixture.dispatch("tracking_telemetry", {
+      state: "DetectionOnly",
+      target: null,
+      distance_estimate: null,
+      control_output: null,
+      control_mode: "Manual",
+      timestamp: Date.now(),
+    }));
+
+    expect(screen.getByTitle("Disable Detection")).toBeTruthy();
+    expect((screen.getByTitle("Enable Tracking") as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByText("Detection Active")).toBeTruthy();
+
+    // Starting JPEG streaming preserves tracking telemetry instead of wiping it.
+    fireEvent.click(screen.getByTestId("camera-stream-toggle"));
+    expect(screen.getByTitle("Disable Detection")).toBeTruthy();
+    expect(screen.getByText("Detection Active")).toBeTruthy();
+  });
+
+  it("clears canvas, cached detections, and cancels in-flight renders on stop, rover switch, and disconnect", async () => {
+    const { clearRect, drawImage } = canvasContextFixture();
+    const images: Array<{ onload: (() => void) | null; onerror: (() => void) | null; src: string; removeAttribute: (name: string) => void }> = [];
+    const OriginalImage = window.Image;
+    class DeferredImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      private _src = "";
+      get src() { return this._src; }
+      set src(value: string) { this._src = value; }
+      removeAttribute() { this._src = ""; }
+      constructor() { images.push(this); }
+    }
+    window.Image = DeferredImage as unknown as typeof Image;
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-frame");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+
+    try {
+      const fixture = socketFixture();
+      const { rerender } = render(
+        <CameraViewer isConnected recordingEntityId="rover-a" socket={fixture.socket} />,
+      );
+
+      fireEvent.click(screen.getByTestId("camera-stream-toggle"));
+      await act(async () => {
+        fixture.dispatch("tracked_detections", detectionFrame(1, 0));
+        fixture.dispatch("tracking_telemetry", {
+          state: "Tracking",
+          target: {
+            tracking_id: 0,
+            class_name: "person",
+            bbox: { x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.5 },
+            last_seen: Date.now(),
+            confidence: 0.92,
+            lost_frames: 0,
+          },
+          distance_estimate: 1.5,
+          control_output: null,
+          control_mode: "Autonomous",
+          timestamp: Date.now(),
+        });
+        fixture.dispatch("video_frame", { timestamp: Date.now(), frame_id: 1, width: 640, height: 480, codec: "jpeg" }, jpegFramePayload());
+      });
+
+      // Detection ID 0 is selectable while streaming in camera_with_detections view.
+      fireEvent.click(screen.getByText("person", { selector: "span.font-medium" }));
+      expect(fixture.emit).toHaveBeenCalledWith("tracking_command", {
+        command_type: "select_target",
+        tracking_id: 0,
+      });
+
+      // Trigger another frame and stop stream before img.onload fires -> in-flight render must be cancelled.
+      const image = images[0]!;
+      const pendingOnload = image.onload;
+      fixture.emit.mockClear();
+      clearRect.mockClear();
+      fireEvent.click(screen.getByTestId("camera-stream-toggle"));
+      expect(clearRect).toHaveBeenCalled();
+      expect(screen.queryByText(/Detected Objects/)).toBeNull();
+
+      act(() => { pendingOnload?.(); });
+      expect(drawImage).not.toHaveBeenCalled();
+
+      // Confirm stream stop, then verify rover switch clears telemetry & disables tracking when global target mismatches.
+      act(() => fixture.dispatch("media_state", {
+        entity_id: "rover-a", camera_enabled: false, stream_enabled: false, audio_enabled: false, updated_at_ms: Date.now(),
+      }));
+      fireEvent.click(screen.getByTestId("camera-stream-toggle"));
+      act(() => fixture.dispatch("tracking_telemetry", {
+        state: "DetectionOnly",
+        target: null,
+        distance_estimate: null,
+        control_output: null,
+        control_mode: "Manual",
+        timestamp: Date.now(),
+      }));
+      expect(screen.getByTitle("Disable Detection")).toBeTruthy();
+
+      clearRect.mockClear();
+      rerender(<CameraViewer isConnected recordingEntityId="rover-b" trackingTargetMatches={false} socket={fixture.socket} />);
+      expect(clearRect).toHaveBeenCalled();
+      expect((screen.getByTitle("Enable Detection") as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.queryByText("Detection Active")).toBeNull();
+
+      // Disconnected socket blocks tracking_command even if props lag.
+      rerender(<CameraViewer isConnected recordingEntityId="rover-b" trackingTargetMatches socket={fixture.socket} />);
+      fixture.emit.mockClear();
+      fixture.socket.connected = false;
+      fireEvent.click(screen.getByTitle("Enable Detection"));
+      expect(fixture.emit).not.toHaveBeenCalledWith("tracking_command", expect.anything());
+    } finally {
+      window.Image = OriginalImage;
+    }
+  });
+
+  it("blocks stream start during pending camera stop, preserves unmount stop under camera-only demand, and gates clicks on videoEnabled", () => {
+    const fixture = socketFixture();
+    const { container, unmount } = render(
+      <CameraViewer isConnected recordingEntityId="rover-a" socket={fixture.socket} />,
+    );
+
+    // Enable camera-only, confirm, then click Turn camera off (cameraState becomes "stopping").
+    fireEvent.click(screen.getByTestId("camera-power-toggle"));
+    act(() => fixture.dispatch("media_state", {
+      entity_id: "rover-a", camera_enabled: true, stream_enabled: false, audio_enabled: false, updated_at_ms: 1_000,
+    }));
+    fireEvent.click(screen.getByTestId("camera-power-toggle"));
+    expect(screen.getByTestId("camera-power-toggle").getAttribute("aria-label")).toBe("Stopping camera");
+
+    // Medium #1: clicking Start Stream while camera stop is pending must be ignored.
+    fixture.emit.mockClear();
+    fireEvent.click(screen.getByTestId("camera-stream-toggle"));
+    expect(fixture.emit).not.toHaveBeenCalledWith("stream_control", expect.objectContaining({ command: "start" }));
+    expect(fixture.emit).not.toHaveBeenCalledWith("camera_control", expect.objectContaining({ command: "start" }));
+
+    // High #3: incoming camera_enabled=true, stream_enabled=false while stopping must not clear unmount camera stop.
+    act(() => fixture.dispatch("media_state", {
+      entity_id: "rover-a", camera_enabled: true, stream_enabled: false, audio_enabled: false, updated_at_ms: 2_000,
+    }));
+    fixture.emit.mockClear();
+    unmount();
+    expect(fixture.emit).toHaveBeenCalledWith("camera_control", { command: "stop" });
+
+    // Low #3: disabling local video display hides detections list and blocks blind canvas clicks.
+    const fixture2 = socketFixture();
+    const view2 = render(<CameraViewer isConnected recordingEntityId="rover-a" socket={fixture2.socket} />);
+    fireEvent.click(view2.getByTestId("camera-stream-toggle"));
+    act(() => fixture2.dispatch("media_state", {
+      entity_id: "rover-a", camera_enabled: true, stream_enabled: true, audio_enabled: false, updated_at_ms: 3_000,
+    }));
+    act(() => fixture2.dispatch("tracking_telemetry", {
+      state: "Enabled",
+      target: null,
+      distance_estimate: null,
+      control_output: null,
+      control_mode: "Manual",
+      timestamp: 3_000,
+    }));
+    act(() => fixture2.dispatch("tracked_detections", {
+      frame_id: 1,
+      detections: [{ class_name: "person", class_id: 0, confidence: 0.9, tracking_id: 7, bbox: { x1: 0, y1: 0, x2: 1, y2: 1 } }],
+      timestamp: 3_000,
+    }));
+    expect(view2.getByText(/Detected Objects/)).toBeTruthy();
+
+    fireEvent.click(view2.getByTitle("Disable Video"));
+    expect(view2.queryByText(/Detected Objects/)).toBeNull();
+
+    const canvas = (view2.container ?? container).querySelector("canvas")!;
+    Object.defineProperty(canvas, "getBoundingClientRect", {
+      value: () => ({ left: 0, top: 0, width: 100, height: 100 }),
+    });
+    fixture2.emit.mockClear();
+    fireEvent.click(canvas, { clientX: 50, clientY: 50 });
+    expect(fixture2.emit).not.toHaveBeenCalledWith("tracking_command", expect.anything());
+    view2.unmount();
   });
 });

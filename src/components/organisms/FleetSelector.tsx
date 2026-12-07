@@ -4,12 +4,14 @@ import type { FleetStatus } from "../../shared/types";
 
 interface FleetSelectorProps {
   fleetStatus: FleetStatus | null;
+  globalSelectedEntity?: string | null;
   onSelectRover: (entityId: string) => void;
   className?: string;
 }
 
 export const FleetSelector: React.FC<FleetSelectorProps> = ({
   fleetStatus,
+  globalSelectedEntity,
   onSelectRover,
   className = "",
 }) => {
@@ -25,7 +27,10 @@ export const FleetSelector: React.FC<FleetSelectorProps> = ({
   }
 
   const handleSelect = (entityId: string) => {
-    if (entityId !== fleetStatus.selected_entity) {
+    const canReselectDisplayed = Boolean(
+      globalSelectedEntity && globalSelectedEntity !== fleetStatus.selected_entity,
+    );
+    if (entityId !== fleetStatus.selected_entity || canReselectDisplayed) {
       onSelectRover(entityId);
     }
   };
@@ -88,6 +93,11 @@ export const FleetSelector: React.FC<FleetSelectorProps> = ({
       <div className="mt-3 pt-3 border-t border-gray-700">
         <p className="text-xs text-gray-500">
           Selected rover: <span className="text-gray-300">{fleetStatus.selected_entity}</span>
+          {globalSelectedEntity && globalSelectedEntity !== fleetStatus.selected_entity && (
+            <span className="ml-2 text-yellow-400">
+              (Fleet default: {globalSelectedEntity})
+            </span>
+          )}
         </p>
       </div>
     </div>
