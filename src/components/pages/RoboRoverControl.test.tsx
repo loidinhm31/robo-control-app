@@ -23,6 +23,7 @@ type SocketHandler = (...args: never[]) => void;
 class FakeSocket {
   id = "socket-test";
   connected = true;
+  readonly emit = vi.fn(() => this);
   private readonly handlers = new Map<string, Set<SocketHandler>>();
 
   on(event: string, handler: SocketHandler): this {
@@ -36,8 +37,6 @@ class FakeSocket {
     this.handlers.get(event)?.delete(handler);
     return this;
   }
-
-  emit(): this { return this; }
 
   disconnect(): this {
     if (this.connected) {
@@ -63,6 +62,7 @@ vi.mock("socket.io-client", () => ({
   io: socketMock.io,
 }));
 
+import { readMediaState, writeMediaState } from "../../lib";
 import { RoboRoverControl } from "./RoboRoverControl";
 
 const readyStatus: SttStatus = {
@@ -496,5 +496,156 @@ describe("RoboRoverControl FloatingMetrics integration", () => {
     expect(screen.getByText("planner_node")).toBeTruthy();
     expect(screen.getByText("19%")).toBeTruthy();
     expect(screen.getByText("11%")).toBeTruthy();
+  });
+});
+
+describe("RoboRoverControl unified media persistence and sync", () => {
+  beforeEach(() => {
+    resetWebStorage("localStorage");
+    resetWebStorage("sessionStorage");
+    socketMock.current = new FakeSocket();
+    socketMock.io.mockReset();
+    socketMock.io.mockImplementation(() => socketMock.current);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("keeps CameraViewer and TranscriptionDisplay audio in sync and never auto-starts on first visit", async () => {
+    render(<RoboRoverControl />);
+    await waitFor(() => expect(socketMock.io).toHaveBeenCalledTimes(1));
+    const socket = socketMock.current!;
+
+    act(() => {
+      socket.dispatch("connect");
+      socket.dispatch("fleet_status", {
+        selected_entity: "rover-a",
+        fleet_roster: ["rover-a"],
+        timestamp: Date.now(),
+      });
+    });
+
+    fireEvent.click(screen.getByTestId("camera-feed-open"));
+    fireEvent.click(screen.getByText(/STT unknown/i));
+
+    expect(socket.emit).not.toHaveBeenCalledWith("stream_control", expect.anything());
+    expect(socket.emit).not.toHaveBeenCalledWith("camera_control", expect.anything());
+    expect(socket.emit).not.toHaveBeenCalledWith("audio_control", expect.anything());
+    expect(screen.getByRole("button", { name: "Turn audio on" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Rover audio Start" })).toBeTruthy();
+
+    // Enable audio from CameraViewer -> TranscriptionDisplay reflects active state
+    fireEvent.click(screen.getByTestId("audio-power-toggle"));
+    expect(socket.emit).toHaveBeenCalledWith("audio_control", { command: "start" });
+    expect(screen.getByRole("button", { name: "Turn audio off" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Rover audio Stop" })).toBeTruthy();
+
+    // Disable audio from TranscriptionDisplay -> CameraViewer reflects inactive state
+    fireEvent.click(screen.getByRole("button", { name: "Rover audio Stop" }));
+    expect(socket.emit).toHaveBeenCalledWith("audio_control", { command: "stop" });
+    expect(screen.getByRole("button", { name: "Turn audio on" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Rover audio Start" })).toBeTruthy();
+  });
+
+  it("preserves camera and audio state across disconnect/reconnect and remount, and hydrates from media_state", async () => {
+    writeMediaState("rover-a", {
+      cameraEnabled: true,
+      streamEnabled: true,
+      audioEnabled: true,
+    });
+
+    const { unmount } = render(<RoboRoverControl />);
+    await waitFor(() => expect(socketMock.io).toHaveBeenCalledTimes(1));
+    const socket = socketMock.current!;
+
+    act(() => {
+      socket.dispatch("connect");
+      socket.dispatch("fleet_status", {
+        selected_entity: "rover-a",
+        fleet_roster: ["rover-a"],
+        timestamp: Date.now(),
+      });
+    });
+
+    await waitFor(() =>
+      expect(socket.emit).toHaveBeenCalledWith("audio_control", { command: "start" }),
+    );
+    fireEvent.click(screen.getByTestId("camera-feed-open"));
+    expect(socket.emit).toHaveBeenCalledWith("stream_control", {
+      command: "start",
+      video_enabled: true,
+      target_fps: 15,
+    });
+
+    // Disconnect and reconnect preserves audioEnabled and restores both streams
+    socket.emit.mockClear();
+    act(() => socket.dispatch("disconnect", "transport close"));
+    act(() => {
+      socket.connected = true;
+      socket.dispatch("connect");
+    });
+
+    await waitFor(() =>
+      expect(socket.emit).toHaveBeenCalledWith("audio_control", { command: "start" }),
+    );
+    expect(socket.emit).toHaveBeenCalledWith("stream_control", {
+      command: "start",
+      video_enabled: true,
+      target_fps: 15,
+    });
+
+    // Backend media_state turns everything off and updates localStorage
+    socket.emit.mockClear();
+    act(() => {
+      socket.dispatch("media_state", {
+        entity_id: "rover-a",
+        camera_enabled: false,
+        stream_enabled: false,
+        audio_enabled: false,
+        updated_at_ms: 1_720_000_000_000,
+      });
+    });
+
+    await waitFor(() => {
+      expect(readMediaState("rover-a")).toEqual({
+        cameraEnabled: false,
+        streamEnabled: false,
+        audioEnabled: false,
+      });
+      expect(screen.getByRole("button", { name: "Turn camera on" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Turn audio on" })).toBeTruthy();
+    });
+
+    // Remount after turning off never auto-starts camera, stream, or audio
+    unmount();
+    socketMock.current = new FakeSocket();
+    render(<RoboRoverControl />);
+    await waitFor(() => expect(socketMock.io).toHaveBeenCalledTimes(2));
+    const remountSocket = socketMock.current!;
+
+    act(() => {
+      remountSocket.dispatch("connect");
+      remountSocket.dispatch("fleet_status", {
+        selected_entity: "rover-a",
+        fleet_roster: ["rover-a"],
+        timestamp: Date.now(),
+      });
+    });
+    fireEvent.click(screen.getByTestId("camera-feed-open"));
+
+    expect(remountSocket.emit).not.toHaveBeenCalledWith(
+      "stream_control",
+      expect.objectContaining({ command: "start" }),
+    );
+    expect(remountSocket.emit).not.toHaveBeenCalledWith(
+      "camera_control",
+      expect.objectContaining({ command: "start" }),
+    );
+    expect(remountSocket.emit).not.toHaveBeenCalledWith(
+      "audio_control",
+      expect.objectContaining({ command: "start" }),
+    );
   });
 });

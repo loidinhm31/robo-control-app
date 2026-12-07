@@ -134,6 +134,14 @@ export type AudioFrameEvent =
   | OriginAudioFrameEvent
   | BrowserAudioFrameMetadata;
 
+export interface MediaState {
+  entity_id: string;
+  camera_enabled: boolean;
+  stream_enabled: boolean;
+  audio_enabled: boolean;
+  updated_at_ms: number;
+}
+
 export interface ServerToClientEvents {
   auth_token: (token: string) => void;
   auth_error: (event: AuthErrorEvent) => void;
@@ -142,6 +150,7 @@ export interface ServerToClientEvents {
     frame: Omit<VideoFrame, "data">,
     data: ArrayBuffer | Uint8Array,
   ) => void;
+  media_state: (data: MediaState) => void;
   audio_frame: (
     frame: AudioFrameEvent,
     binaryData?: AudioBinaryPayload,
@@ -188,13 +197,13 @@ export interface ClientToServerEvents {
   arm_command: (command: WebArmCommand) => void;
   rover_command: (command: WebRoverCommand) => void;
   tracking_command: (command: WebTrackingCommand) => void;
-  camera_control: (control: { command: string }) => void;
+  camera_control: (control: { command: "start" | "stop" }) => void;
   stream_control: (control: {
     command: "start" | "stop";
     video_enabled: boolean;
     target_fps?: number;
   }) => void;
-  audio_control: (control: { command: string }) => void;
+  audio_control: (control: { command: "start" | "stop" }) => void;
   tts_command: (command: TtsCommandInput) => void;
   tts_config_update: (update: TtsConfigUpdate) => void;
   audio_stream: (

@@ -33,6 +33,12 @@ export {
 } from "./useMetricColor";
 
 export { useFleetResourceState, type FleetResourceState } from "./use-fleet-resource-state";
+export {
+  useMediaState,
+  type MediaStateUpdater,
+  type UseMediaStateOptions,
+  type UseMediaStateReturn,
+} from "./use-media-state";
 export { usePowerState, type UsePowerStateResult } from "./use-power-state";
 
 export {

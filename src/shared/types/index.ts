@@ -126,6 +126,7 @@ export type { SystemMetrics, NodeMetrics } from "./performance";
 export type {
   ServerToClientEvents,
   ClientToServerEvents,
+  MediaState,
   AuthErrorReason,
   AuthErrorEvent,
   AudioBinaryPayload,

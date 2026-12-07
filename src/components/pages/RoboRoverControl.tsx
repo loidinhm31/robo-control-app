@@ -67,7 +67,7 @@ import { IconBadge } from "../atoms";
 import { CollapsibleSection } from "../molecules";
 import { FleetSelector, JointControlPanel, ServerSettings, type SocketAuth } from "../organisms";
 import { detectMixedContent } from "../../utils/url-validation";
-import { isRecordingSessionActive, useFleetResourceState, useRecordingStore } from "../../hooks";
+import { isRecordingSessionActive, useFleetResourceState, useMediaState, useRecordingStore } from "../../hooks";
 import { useRecordingScheduleStore } from "../../hooks";
 
 const THROTTLE_DELAY = 100; // ms between updates
@@ -150,10 +150,10 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
   );
   const [lastTtsAck, setLastTtsAck] = useState<TtsCommandAck | null>(null);
   const [lastTtsResult, setLastTtsResult] = useState<TtsCommandResult | null>(null);
-  const [isAudioActive, setIsAudioActive] = useState(false);
 
   // Fleet status state
   const [fleetStatus, setFleetStatus] = useState<FleetStatus | null>(null);
+  const selectedEntityId = fleetStatus?.selected_entity ?? null;
 
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [showCamera, setShowCamera] = useState(false);
@@ -189,7 +189,18 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
     reset: resetFleetResources,
   } = useFleetResourceState(activeSocket);
   const recordingStore = useRecordingStore(activeSocket, sessionActive);
-  const scheduleStore = useRecordingScheduleStore(activeSocket, sessionActive, fleetStatus?.selected_entity ?? null);
+  const scheduleStore = useRecordingScheduleStore(activeSocket, sessionActive, selectedEntityId);
+  const {
+    mediaState,
+    updateMediaState,
+    startAudio: startMediaAudio,
+    stopAudio: stopMediaAudio,
+    toggleAudio: toggleMediaAudio,
+  } = useMediaState({
+    socket: activeSocket,
+    isConnected: connection.isConnected,
+    entityId: selectedEntityId,
+  });
 
   const socketRef = useRef<RoboFleetSocket | null>(null);
   const selectedEntityIdRef = useRef<string | null>(null);
@@ -284,7 +295,6 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
     addLog(`Disconnected: ${reason}`, "warning");
     setSessionActive(false);
     setSttStatus(null);
-    setIsAudioActive(false);
     resetFleetResources();
     setBrowserTranscriptions([]);
     clearVoiceUiState();
@@ -553,26 +563,40 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
 
   // Audio control functions
   const startAudio = useCallback(() => {
-    if (!connection.isConnected || !socketRef.current) {
+    if (!startMediaAudio()) {
       addLog("Cannot start audio - not connected", "error");
       return;
     }
-
-    socketRef.current.emit("audio_control", { command: "start" });
-    setIsAudioActive(true);
     addLog("Audio capture started", "success");
-  }, [connection.isConnected, addLog]);
+  }, [addLog, startMediaAudio]);
 
   const stopAudio = useCallback(() => {
-    if (!connection.isConnected || !socketRef.current) {
+    if (!stopMediaAudio()) {
       addLog("Cannot stop audio - not connected", "error");
       return;
     }
-
-    socketRef.current.emit("audio_control", { command: "stop" });
-    setIsAudioActive(false);
     addLog("Audio capture stopped", "info");
-  }, [connection.isConnected, addLog]);
+  }, [addLog, stopMediaAudio]);
+
+  const toggleAudio = useCallback((): boolean => {
+    const currentEnabled = mediaState.audioEnabled;
+    const nextEnabled = !currentEnabled;
+    const toggled = toggleMediaAudio();
+    if (!toggled) {
+      addLog(
+        nextEnabled
+          ? "Cannot start audio - not connected"
+          : "Cannot stop audio - not connected",
+        "error",
+      );
+      return currentEnabled;
+    }
+    addLog(
+      nextEnabled ? "Audio capture started" : "Audio capture stopped",
+      nextEnabled ? "success" : "info",
+    );
+    return nextEnabled;
+  }, [addLog, mediaState.audioEnabled, toggleMediaAudio]);
 
   const sendTtsCommand = useCallback((text: string) => {
     if (!connection.isConnected || !socketRef.current) {
@@ -950,8 +974,11 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
                 socket={activeSocket}
                 onClose={() => setShowCamera(false)}
                 isAuthenticated={sessionActive}
-                recordingEntityId={fleetStatus?.selected_entity ?? null}
+                recordingEntityId={selectedEntityId}
                 recordingStore={recordingStore}
+                mediaState={mediaState}
+                onMediaStateChange={updateMediaState}
+                onToggleAudio={toggleAudio}
               />
             )}
           </div>
@@ -989,7 +1016,7 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
             <TranscriptionDisplay
               transcriptions={roverTranscriptions}
               sttStatus={sttStatus}
-              isAudioActive={isAudioActive}
+              isAudioActive={mediaState.audioEnabled}
               maxHistory={5}
               onStartAudio={startAudio}
               onStopAudio={stopAudio}

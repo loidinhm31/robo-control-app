@@ -33,3 +33,10 @@ export {
 export type { SchedulerMediaOverrideCommand } from "./scheduler-media-commands";
 export { acceptPowerEvents, EMPTY_POWER_STATE, powerStatusLabel, shouldReplacePowerStatus, sortedPowerEvents } from "./power-state";
 export type { PowerStateSnapshot } from "./power-state";
+export {
+  DEFAULT_MEDIA_STATE,
+  getMediaStateStorageKey,
+  readMediaState,
+  writeMediaState,
+} from "./media-state-storage";
+export type { PersistedMediaState } from "./media-state-storage";
