@@ -16,6 +16,7 @@ type RoboFleetSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 export interface UseMediaStateOptions {
   socket: RoboFleetSocket | null;
   isConnected: boolean;
+  isAuthenticated?: boolean;
   entityId: string | null;
   enabled?: boolean;
 }
@@ -53,16 +54,30 @@ function normalizeEntityId(entityId: string | null | undefined): string | null {
 export function useMediaState({
   socket,
   isConnected,
+  isAuthenticated = true,
   entityId,
   enabled = true,
 }: UseMediaStateOptions): UseMediaStateReturn {
   const normalizedEntityId = normalizeEntityId(entityId);
-  const [mediaState, setMediaState] = useState<PersistedMediaState>(() =>
-    readMediaState(normalizedEntityId),
-  );
+  const [stateEntry, setStateEntry] = useState<{
+    entityId: string | null;
+    state: PersistedMediaState;
+  }>(() => ({
+    entityId: normalizedEntityId,
+    state: readMediaState(normalizedEntityId),
+  }));
+  const mediaState =
+    enabled && stateEntry.entityId !== normalizedEntityId
+      ? readMediaState(normalizedEntityId)
+      : stateEntry.state;
   const mediaStateRef = useRef<PersistedMediaState>(mediaState);
+  mediaStateRef.current = mediaState;
   const entityIdRef = useRef<string | null>(normalizedEntityId);
   const syncedAudioSocketRef = useRef<RoboFleetSocket | null>(null);
+  const pendingStartRef = useRef<{ stream: boolean; audio: boolean }>({
+    stream: false,
+    audio: false,
+  });
   const lastAppliedUpdatedAtMsRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
@@ -71,11 +86,17 @@ export function useMediaState({
 
     syncedAudioSocketRef.current = null;
     const nextState = readMediaState(normalizedEntityId);
+    pendingStartRef.current = {
+      stream: false,
+      audio: nextState.audioEnabled,
+    };
 
-    if (!areMediaStatesEqual(mediaStateRef.current, nextState)) {
-      mediaStateRef.current = nextState;
-      setMediaState(nextState);
-    }
+    mediaStateRef.current = nextState;
+    setStateEntry((prev) =>
+      prev.entityId === normalizedEntityId && areMediaStatesEqual(prev.state, nextState)
+        ? prev
+        : { entityId: normalizedEntityId, state: nextState },
+    );
   }, [enabled, normalizedEntityId]);
 
   useEffect(() => {
@@ -89,7 +110,7 @@ export function useMediaState({
       }
 
       const targetEntityId = payloadEntityId ?? currentEntityId;
-      if (!targetEntityId) {
+      if (!targetEntityId || !currentEntityId) {
         return;
       }
 
@@ -102,25 +123,31 @@ export function useMediaState({
         lastAppliedUpdatedAtMsRef.current.set(targetEntityId, data.updated_at_ms);
       }
 
+      if (data.stream_enabled || !data.camera_enabled) {
+        pendingStartRef.current.stream = false;
+      }
+      if (data.audio_enabled) {
+        pendingStartRef.current.audio = false;
+      }
+
       // Per-entity localStorage preference is the sole source of truth for enabling media;
-      // server media_state may turn active flags off, but must never override a local OFF preference.
-      const localPref =
-        targetEntityId === currentEntityId
-          ? mediaStateRef.current
-          : readMediaState(targetEntityId);
+      // server media_state may turn active flags off once no start is pending, and must never override local OFF.
+      const localPref = mediaStateRef.current;
+      const keepPendingStream =
+        pendingStartRef.current.stream && Boolean(data.camera_enabled) && !data.stream_enabled;
       const nextState: PersistedMediaState = {
         cameraEnabled: localPref.cameraEnabled && Boolean(data.camera_enabled),
-        streamEnabled: localPref.streamEnabled && Boolean(data.stream_enabled),
-        audioEnabled: localPref.audioEnabled && Boolean(data.audio_enabled),
+        streamEnabled:
+          localPref.streamEnabled && (Boolean(data.stream_enabled) || keepPendingStream),
+        audioEnabled:
+          localPref.audioEnabled &&
+          (Boolean(data.audio_enabled) ||
+            pendingStartRef.current.audio ||
+            syncedAudioSocketRef.current !== socket),
       };
 
       if (!areMediaStatesEqual(localPref, nextState)) {
         writeMediaState(targetEntityId, nextState);
-      }
-
-      // Wait until a real selectedEntity is known before updating hook state.
-      if (!currentEntityId) {
-        return;
       }
 
       if (!nextState.audioEnabled) {
@@ -129,7 +156,7 @@ export function useMediaState({
 
       if (!areMediaStatesEqual(mediaStateRef.current, nextState)) {
         mediaStateRef.current = nextState;
-        setMediaState(nextState);
+        setStateEntry({ entityId: currentEntityId, state: nextState });
       }
     };
 
@@ -140,48 +167,59 @@ export function useMediaState({
   }, [enabled, socket]);
 
   useEffect(() => {
-    if (!enabled || !isConnected || !socket || !normalizedEntityId) {
+    if (!enabled || !isConnected || !isAuthenticated || !socket || socket.connected === false || !normalizedEntityId) {
       syncedAudioSocketRef.current = null;
       return;
     }
 
     if (mediaState.audioEnabled && syncedAudioSocketRef.current !== socket) {
+      pendingStartRef.current.audio = true;
       socket.emit("audio_control", { command: "start" });
       syncedAudioSocketRef.current = socket;
     }
-  }, [enabled, isConnected, mediaState.audioEnabled, normalizedEntityId, socket]);
+  }, [enabled, isAuthenticated, isConnected, mediaState.audioEnabled, normalizedEntityId, socket]);
 
   const updateMediaState = useCallback(
     (updater: MediaStateUpdater): PersistedMediaState => {
       const prev = mediaStateRef.current;
       const next = typeof updater === "function" ? updater(prev) : updater;
+      if (next.streamEnabled && !prev.streamEnabled) {
+        pendingStartRef.current.stream = true;
+      } else if (!next.streamEnabled) {
+        pendingStartRef.current.stream = false;
+      }
+      if (!next.audioEnabled) {
+        pendingStartRef.current.audio = false;
+      }
       mediaStateRef.current = next;
       writeMediaState(entityIdRef.current, next);
-      setMediaState(next);
+      setStateEntry({ entityId: entityIdRef.current, state: next });
       return next;
     },
     [],
   );
 
   const startAudio = useCallback((): boolean => {
-    if (!isConnected || !socket) {
+    if (!isConnected || !isAuthenticated || !socket || socket.connected === false) {
       return false;
     }
     syncedAudioSocketRef.current = socket;
+    pendingStartRef.current.audio = true;
     socket.emit("audio_control", { command: "start" });
     updateMediaState((prev) => ({ ...prev, audioEnabled: true }));
     return true;
-  }, [isConnected, socket, updateMediaState]);
+  }, [isAuthenticated, isConnected, socket, updateMediaState]);
 
   const stopAudio = useCallback((): boolean => {
-    if (!isConnected || !socket) {
+    if (!isConnected || !isAuthenticated || !socket || socket.connected === false) {
       return false;
     }
     syncedAudioSocketRef.current = null;
+    pendingStartRef.current.audio = false;
     socket.emit("audio_control", { command: "stop" });
     updateMediaState((prev) => ({ ...prev, audioEnabled: false }));
     return true;
-  }, [isConnected, socket, updateMediaState]);
+  }, [isAuthenticated, isConnected, socket, updateMediaState]);
 
   const toggleAudio = useCallback((): boolean => {
     return mediaStateRef.current.audioEnabled ? stopAudio() : startAudio();

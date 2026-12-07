@@ -21,9 +21,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 type SocketHandler = (...args: never[]) => void;
 
 class FakeSocket {
+  readonly io = { engine: { transport: { name: "websocket" } } };
   id = "socket-test";
   connected = true;
-  readonly emit = vi.fn(() => this);
+  emit = vi.fn<(event: string, payload?: unknown) => this>(() => this);
   private readonly handlers = new Map<string, Set<SocketHandler>>();
 
   on(event: string, handler: SocketHandler): this {
@@ -192,46 +193,19 @@ function createMemoryStorage(): Storage {
 }
 
 function resetWebStorage(name: "localStorage" | "sessionStorage"): void {
-  let current: Storage | undefined;
-  try {
-    current = globalThis[name];
-  } catch {
-    current = undefined;
-  }
-
-  if (
-    !current ||
-    typeof current.clear !== "function" ||
-    typeof current.getItem !== "function" ||
-    typeof current.setItem !== "function" ||
-    typeof current.removeItem !== "function"
-  ) {
-    const polyfill = createMemoryStorage();
-    Object.defineProperty(globalThis, name, {
+  // Always install a fresh in-memory Storage so parallel workers do not share Node's --localstorage-file.
+  const polyfill = createMemoryStorage();
+  Object.defineProperty(globalThis, name, {
+    configurable: true,
+    writable: true,
+    value: polyfill,
+  });
+  if (typeof window !== "undefined") {
+    Object.defineProperty(window, name, {
       configurable: true,
       writable: true,
       value: polyfill,
     });
-    if (typeof window !== "undefined") {
-      Object.defineProperty(window, name, {
-        configurable: true,
-        writable: true,
-        value: polyfill,
-      });
-    }
-    return;
-  }
-
-  current.clear();
-  if (typeof window !== "undefined") {
-    try {
-      const winStorage = window[name];
-      if (winStorage && winStorage !== current && typeof winStorage.clear === "function") {
-        winStorage.clear();
-      }
-    } catch {
-      // ignore
-    }
   }
 }
 
@@ -247,6 +221,220 @@ describe("RoboRoverControl STT session boundaries", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it("keeps this browser's media selection when another browser changes the fleet default", async () => {
+    render(<RoboRoverControl />);
+    await waitFor(() => expect(socketMock.io).toHaveBeenCalledTimes(1));
+    const socket = socketMock.current!;
+    const status = (entityId: string, timestamp: number) => ({
+      selected_entity: entityId, fleet_roster: ["rover-a", "rover-b"], timestamp,
+    });
+
+    act(() => {
+      socket.dispatch("connect");
+      socket.dispatch("auth_token", "header.payload.signature");
+      socket.dispatch("fleet_status", status("rover-a", 1));
+      socket.dispatch("fleet_status", status("rover-b", 2));
+    });
+    expect(screen.getByText("Active").closest("button")?.textContent).toContain("rover-a");
+    fireEvent.click(screen.getByRole("button", { name: "rover-b" }));
+    const command = socket.emit.mock.calls.find(([event]) => event === "fleet_select")?.[1] as { timestamp: number };
+    act(() => socket.dispatch("fleet_status", status("rover-b", command.timestamp)));
+    expect(screen.getByText("Active").closest("button")?.textContent).toContain("rover-b");
+  });
+
+  it("isolates media and recording targets across two sockets and two rovers", async () => {
+    const socketA = new FakeSocket();
+    socketA.id = "socket-a";
+    const socketB = new FakeSocket();
+    socketB.id = "socket-b";
+    let callIndex = 0;
+    socketMock.io.mockImplementation(() => (callIndex++ === 0 ? socketA : socketB));
+
+    const clientA = render(<RoboRoverControl />);
+    const clientB = render(<RoboRoverControl />);
+    await waitFor(() => expect(socketMock.io).toHaveBeenCalledTimes(2));
+
+    const fleetSnapshot = (entityId: string, timestamp: number) => ({
+      selected_entity: entityId,
+      fleet_roster: ["rover-a", "rover-b"],
+      timestamp,
+    });
+
+    act(() => {
+      socketA.dispatch("connect");
+      socketA.dispatch("auth_token", "header.payload.sig-a");
+      socketA.dispatch("fleet_status", fleetSnapshot("rover-a", 1));
+      socketB.dispatch("connect");
+      socketB.dispatch("auth_token", "header.payload.sig-b");
+      socketB.dispatch("fleet_status", fleetSnapshot("rover-a", 1));
+    });
+
+    // Client B switches to rover-b; backend broadcasts fleet_status("rover-b") to both sockets.
+    const roverBButtonInB = clientB.container.querySelectorAll("button");
+    const selectB = [...roverBButtonInB].find((btn) => btn.textContent?.includes("rover-b"))!;
+    fireEvent.click(selectB);
+    const bCmd = socketB.emit.mock.calls.find(([event]) => event === "fleet_select")?.[1] as { timestamp: number };
+    act(() => {
+      socketA.dispatch("fleet_status", fleetSnapshot("rover-b", bCmd.timestamp));
+      socketB.dispatch("fleet_status", fleetSnapshot("rover-b", bCmd.timestamp));
+    });
+
+    // Client A still displays rover-a as its active media & recording target, while B moved to rover-b.
+    const activeInA = [...clientA.container.querySelectorAll("button")].find((btn) => btn.textContent?.includes("Active"));
+    const activeInB = [...clientB.container.querySelectorAll("button")].find((btn) => btn.textContent?.includes("Active"));
+    expect(activeInA?.textContent).toContain("rover-a");
+    expect(activeInB?.textContent).toContain("rover-b");
+
+    // Client A's CameraViewer records for rover-a, not rover-b, and disables tracking while global target mismatches.
+    const openCamA = clientA.container.querySelector('[data-testid="camera-feed-open"]')!;
+    fireEvent.click(openCamA);
+    const recBtnA = clientA.container.querySelector('[data-testid="camera-record-toggle"]') as HTMLButtonElement;
+    expect(recBtnA.getAttribute("aria-label")).toBe("Start recording for rover-a");
+    fireEvent.click(recBtnA);
+    expect(socketA.emit).toHaveBeenCalledWith(
+      "recording_session_command",
+      expect.objectContaining({ entity_id: "rover-a", action: "start" }),
+    );
+
+    // Client A can re-select its displayed rover-a when global fleet default differs.
+    socketA.emit.mockClear();
+    fireEvent.click(activeInA!);
+    expect(socketA.emit).toHaveBeenCalledWith(
+      "fleet_select",
+      expect.objectContaining({ entity_id: "rover-a" }),
+    );
+  });
+
+  it("resets active audio and video across transport reconnect and auth expiry without auto-restarting", async () => {
+    render(<RoboRoverControl />);
+    await waitFor(() => expect(socketMock.io).toHaveBeenCalledTimes(1));
+    const socket = socketMock.current!;
+
+    act(() => {
+      socket.dispatch("connect");
+      socket.dispatch("auth_token", "header.payload.signature");
+      socket.dispatch("fleet_status", {
+        selected_entity: "rover-a",
+        fleet_roster: ["rover-a"],
+        timestamp: 10,
+      });
+    });
+
+    fireEvent.click(screen.getByTestId("camera-feed-open"));
+    fireEvent.click(screen.getByTestId("camera-stream-toggle"));
+    fireEvent.click(screen.getByTestId("audio-power-toggle"));
+    expect(screen.getByTestId("camera-stream-toggle").title).toBe("Stop Stream");
+    expect(screen.getByTestId("audio-power-toggle").getAttribute("aria-label")).toBe("Turn audio off");
+
+    // Stop and confirm before disconnect, then transport disconnect + reconnect must stay idle.
+    fireEvent.click(screen.getByTestId("camera-power-toggle"));
+    fireEvent.click(screen.getByTestId("audio-power-toggle"));
+    act(() => {
+      socket.dispatch("media_state", {
+        entity_id: "rover-a",
+        camera_enabled: false,
+        stream_enabled: false,
+        audio_enabled: false,
+        updated_at_ms: Date.now(),
+      });
+    });
+    socket.emit.mockClear();
+    act(() => {
+      socket.connected = false;
+      socket.dispatch("disconnect", "transport close");
+    });
+    expect(screen.getByTestId("camera-stream-toggle").title).toBe("Start Stream");
+    expect(screen.getByTestId("audio-power-toggle").getAttribute("aria-label")).toBe("Turn audio on");
+
+    act(() => {
+      socket.connected = true;
+      socket.dispatch("connect");
+      socket.dispatch("auth_token", "header.payload.signature-2");
+      socket.dispatch("fleet_status", {
+        selected_entity: "rover-a",
+        fleet_roster: ["rover-a"],
+        timestamp: 20,
+      });
+    });
+    const mediaStarts = socket.emit.mock.calls.filter(([event]) =>
+      event === "stream_control" || event === "camera_control" || event === "audio_control"
+    );
+    expect(mediaStarts).toHaveLength(0);
+
+    // Start both again, then expire auth -> controls return idle and disable, and do not emit unauthenticated.
+    fireEvent.click(screen.getByTestId("camera-stream-toggle"));
+    fireEvent.click(screen.getByTestId("audio-power-toggle"));
+    expect(screen.getByTestId("camera-stream-toggle").title).toBe("Stop Stream");
+    expect(screen.getByTestId("audio-power-toggle").getAttribute("aria-label")).toBe("Turn audio off");
+
+    socket.emit.mockClear();
+    act(() => {
+      socket.dispatch("auth_error", { reason: "token_expired" });
+    });
+    expect((screen.getByTestId("camera-stream-toggle") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("audio-power-toggle") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("audio-power-toggle").getAttribute("aria-label")).toBe("Turn audio on");
+    expect(socket.emit).not.toHaveBeenCalled();
+  });
+
+  it("keeps audio release pending/unconfirmed until confirmed or disconnected", async () => {
+    vi.useFakeTimers();
+    render(<RoboRoverControl />);
+    await act(async () => { await Promise.resolve(); });
+    const socket = socketMock.current!;
+
+    act(() => {
+      socket.dispatch("connect");
+      socket.dispatch("auth_token", "header.payload.signature");
+      socket.dispatch("fleet_status", {
+        selected_entity: "rover-a",
+        fleet_roster: ["rover-a"],
+        timestamp: 10,
+      });
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Restore Fleet Speech Transcription" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rover audio Start" }));
+    expect(screen.getByRole("button", { name: "Rover audio Stop" })).toBeTruthy();
+
+    socket.emit.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Rover audio Stop" }));
+    expect(socket.emit).toHaveBeenCalledWith("audio_control", { command: "stop" });
+    expect(screen.queryByRole("button", { name: "Rover audio Start" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Rover audio Stopping..." })).toBeTruthy();
+
+    // Aggregate audio_enabled=true (another consumer) does NOT confirm stop.
+    act(() => {
+      socket.dispatch("media_state", {
+        entity_id: "rover-a",
+        camera_enabled: false,
+        stream_enabled: false,
+        audio_enabled: true,
+        updated_at_ms: Date.now(),
+      });
+    });
+    expect(screen.queryByRole("button", { name: "Rover audio Start" })).toBeNull();
+
+    // Advance past retry window -> retries stop and shows unconfirmed banner with Disconnect.
+    act(() => { vi.advanceTimersByTime(1_300); });
+    expect(socket.emit.mock.calls.filter(([event]) => event === "audio_control").length).toBeGreaterThanOrEqual(3);
+    expect(screen.getByTestId("audio-release-unconfirmed")).toBeTruthy();
+
+    // Confirm release via media_state audio_enabled=false -> returns to Rover audio Start.
+    act(() => {
+      socket.dispatch("media_state", {
+        entity_id: "rover-a",
+        camera_enabled: false,
+        stream_enabled: false,
+        audio_enabled: false,
+        updated_at_ms: Date.now(),
+      });
+    });
+    expect(screen.getByRole("button", { name: "Rover audio Start" })).toBeTruthy();
+    expect(screen.queryByTestId("audio-release-unconfirmed")).toBeNull();
+    vi.useRealTimers();
   });
 
   it("clears private history on session loss and restores authoritative status events", async () => {
@@ -520,6 +708,7 @@ describe("RoboRoverControl unified media persistence and sync", () => {
 
     act(() => {
       socket.dispatch("connect");
+      socket.dispatch("auth_token", "header.payload.signature");
       socket.dispatch("fleet_status", {
         selected_entity: "rover-a",
         fleet_roster: ["rover-a"],
@@ -542,9 +731,18 @@ describe("RoboRoverControl unified media persistence and sync", () => {
     expect(screen.getByRole("button", { name: "Turn audio off" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Rover audio Stop" })).toBeTruthy();
 
-    // Disable audio from TranscriptionDisplay -> CameraViewer reflects inactive state
+    // Disable audio from TranscriptionDisplay -> pending until media_state confirms, then CameraViewer reflects inactive state
     fireEvent.click(screen.getByRole("button", { name: "Rover audio Stop" }));
     expect(socket.emit).toHaveBeenCalledWith("audio_control", { command: "stop" });
+    act(() => {
+      socket.dispatch("media_state", {
+        entity_id: "rover-a",
+        camera_enabled: false,
+        stream_enabled: false,
+        audio_enabled: false,
+        updated_at_ms: Date.now(),
+      });
+    });
     expect(screen.getByRole("button", { name: "Turn audio on" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Rover audio Start" })).toBeTruthy();
   });
@@ -562,6 +760,7 @@ describe("RoboRoverControl unified media persistence and sync", () => {
 
     act(() => {
       socket.dispatch("connect");
+      socket.dispatch("auth_token", "header.payload.signature");
       socket.dispatch("fleet_status", {
         selected_entity: "rover-a",
         fleet_roster: ["rover-a"],
@@ -581,10 +780,19 @@ describe("RoboRoverControl unified media persistence and sync", () => {
 
     // Disconnect and reconnect preserves audioEnabled and restores both streams
     socket.emit.mockClear();
-    act(() => socket.dispatch("disconnect", "transport close"));
+    act(() => {
+      socket.connected = false;
+      socket.dispatch("disconnect", "transport close");
+    });
     act(() => {
       socket.connected = true;
       socket.dispatch("connect");
+      socket.dispatch("auth_token", "header.payload.signature-2");
+      socket.dispatch("fleet_status", {
+        selected_entity: "rover-a",
+        fleet_roster: ["rover-a"],
+        timestamp: Date.now(),
+      });
     });
 
     await waitFor(() =>
@@ -596,9 +804,16 @@ describe("RoboRoverControl unified media persistence and sync", () => {
       target_fps: 15,
     });
 
-    // Backend media_state turns everything off and updates localStorage
+    // Backend confirms active media before server-initiated off transition updates localStorage
     socket.emit.mockClear();
     act(() => {
+      socket.dispatch("media_state", {
+        entity_id: "rover-a",
+        camera_enabled: true,
+        stream_enabled: true,
+        audio_enabled: true,
+        updated_at_ms: 1_719_999_999_000,
+      });
       socket.dispatch("media_state", {
         entity_id: "rover-a",
         camera_enabled: false,
@@ -627,6 +842,7 @@ describe("RoboRoverControl unified media persistence and sync", () => {
 
     act(() => {
       remountSocket.dispatch("connect");
+      remountSocket.dispatch("auth_token", "header.payload.signature-3");
       remountSocket.dispatch("fleet_status", {
         selected_entity: "rover-a",
         fleet_roster: ["rover-a"],
@@ -647,5 +863,57 @@ describe("RoboRoverControl unified media persistence and sync", () => {
       "audio_control",
       expect.objectContaining({ command: "start" }),
     );
+  });
+
+  it("reconciles active media demand downward when switching from an active rover to an OFF rover", async () => {
+    render(<RoboRoverControl />);
+    await waitFor(() => expect(socketMock.io).toHaveBeenCalledTimes(1));
+    const socket = socketMock.current!;
+
+    act(() => {
+      socket.dispatch("connect");
+      socket.dispatch("auth_token", "header.payload.signature");
+      socket.dispatch("fleet_status", {
+        selected_entity: "rover-a",
+        fleet_roster: ["rover-a", "rover-b"],
+        timestamp: 1_000,
+      });
+    });
+
+    fireEvent.click(screen.getByTestId("camera-feed-open"));
+    fireEvent.click(screen.getByTestId("camera-stream-toggle"));
+    fireEvent.click(screen.getByTestId("audio-power-toggle"));
+
+    act(() => {
+      socket.dispatch("media_state", {
+        entity_id: "rover-a",
+        camera_enabled: true,
+        stream_enabled: true,
+        audio_enabled: true,
+        updated_at_ms: 1_100,
+      });
+    });
+
+    socket.emit.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: /rover-b/i }));
+    const fleetSelectCall = socket.emit.mock.calls.find(([event]) => event === "fleet_select");
+    expect(fleetSelectCall).toBeDefined();
+    const selectTimestamp = (fleetSelectCall![1] as { timestamp: number }).timestamp;
+
+    socket.emit.mockClear();
+    act(() => {
+      socket.dispatch("fleet_status", {
+        selected_entity: "rover-b",
+        fleet_roster: ["rover-a", "rover-b"],
+        timestamp: selectTimestamp,
+      });
+    });
+
+    await waitFor(() => {
+      expect(socket.emit).toHaveBeenCalledWith("audio_control", { command: "stop" });
+      expect(socket.emit).toHaveBeenCalledWith("camera_control", { command: "stop" });
+    });
+    expect(screen.getByTestId("camera-power-toggle").getAttribute("aria-label")).toBe("Stopping camera");
+    expect(screen.getByTestId("audio-power-toggle").getAttribute("aria-label")).toBe("Stopping audio");
   });
 });

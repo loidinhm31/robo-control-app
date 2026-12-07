@@ -57,6 +57,8 @@ class FakeAudioContext {
   onstatechange: (() => void) | null = null;
   closeCount = 0;
   resumeCount = 0;
+  deferredResume: Promise<void> | null = null;
+  resolveDeferredResume: (() => void) | null = null;
 
   constructor() { FakeAudioContext.instances.push(this); }
 
@@ -87,8 +89,21 @@ class FakeAudioContext {
 
   async resume(): Promise<void> {
     this.resumeCount++;
+    if (this.deferredResume) {
+      await this.deferredResume;
+      if (this.state === "closed") return;
+    }
     this.state = "running";
     this.onstatechange?.();
+  }
+
+  deferNextResume(): void {
+    this.deferredResume = new Promise<void>((resolve) => {
+      this.resolveDeferredResume = () => {
+        this.deferredResume = null;
+        resolve();
+      };
+    });
   }
 
   async close(): Promise<void> {
@@ -386,6 +401,124 @@ describe("useAudioStream lifecycle", () => {
     expect(result.current.metrics.tooOldDrops).toBe(0);
     expect(result.current.metrics.suspendedDrops).toBe(0);
     expect(FakeAudioContext.instances[0]?.sources[0]?.starts).toEqual([10.05]);
+
+    unmount();
+  });
+
+  it("drops a frame whose suspended context.resume() settles after Stop", async () => {
+    vi.spyOn(performance, "now").mockReturnValue(1_000);
+    const socket = new FakeSocket();
+    const typedSocket = socket as unknown as Socket;
+    const { result, rerender, unmount } = renderHook<UseAudioStreamReturn, { enabled: boolean }>(
+      ({ enabled }) => useAudioStream({ socket: typedSocket, enabled }),
+      { initialProps: { enabled: false } },
+    );
+
+    await act(async () => { await result.current.activate(); });
+    const context = FakeAudioContext.instances[0]!;
+    rerender({ enabled: true });
+
+    act(() => context.suspendFromBrowser());
+    context.deferNextResume();
+
+    act(() => {
+      socket.dispatch("audio_frame", audioFrame(0));
+    });
+    await flushFrames();
+    expect(context.resumeCount).toBe(2);
+
+    // User stops audio while context.resume() is still pending.
+    rerender({ enabled: false });
+
+    await act(async () => {
+      context.resolveDeferredResume?.();
+      await flushFrames();
+    });
+
+    expect(context.sources).toHaveLength(0);
+    expect(result.current.metrics.scheduledFrames).toBe(0);
+    expect(result.current.metrics.queueDurationMs).toBe(0);
+
+    unmount();
+  });
+
+  it("drops a pre-disconnect frame whose context.resume() settles after disconnect", async () => {
+    vi.spyOn(performance, "now").mockReturnValue(1_000);
+    const socket = new FakeSocket();
+    const typedSocket = socket as unknown as Socket;
+    const { result, rerender, unmount } = renderHook<UseAudioStreamReturn, { enabled: boolean }>(
+      ({ enabled }) => useAudioStream({ socket: typedSocket, enabled }),
+      { initialProps: { enabled: false } },
+    );
+
+    await act(async () => { await result.current.activate(); });
+    const context = FakeAudioContext.instances[0]!;
+    rerender({ enabled: true });
+
+    act(() => context.suspendFromBrowser());
+    context.deferNextResume();
+
+    act(() => {
+      socket.dispatch("audio_frame", audioFrame(0));
+    });
+    await flushFrames();
+    expect(context.resumeCount).toBe(2);
+
+    // Transport disconnects before the pending resume resolves.
+    act(() => {
+      socket.dispatch("disconnect");
+    });
+
+    await act(async () => {
+      context.resolveDeferredResume?.();
+      await flushFrames();
+    });
+
+    expect(context.sources).toHaveLength(0);
+    expect(result.current.metrics.scheduledFrames).toBe(0);
+
+    // A fresh post-disconnect frame schedules normally.
+    await act(async () => {
+      socket.dispatch("audio_frame", audioFrame(1));
+      await flushFrames();
+    });
+    expect(context.sources).toHaveLength(1);
+    expect(context.sources[0]?.starts).toEqual([10.05]);
+
+    unmount();
+  });
+
+  it("does not resume the scheduler if activate() settles after enabled becomes false", async () => {
+    vi.spyOn(performance, "now").mockReturnValue(1_000);
+    const socket = new FakeSocket();
+    const typedSocket = socket as unknown as Socket;
+    const { result, rerender, unmount } = renderHook<UseAudioStreamReturn, { enabled: boolean }>(
+      ({ enabled }) => useAudioStream({ socket: typedSocket, enabled }),
+      { initialProps: { enabled: true } },
+    );
+
+    await act(async () => { await result.current.activate(); });
+    const context = FakeAudioContext.instances[0]!;
+    act(() => context.suspendFromBrowser());
+    context.deferNextResume();
+
+    let pendingActivate!: Promise<void>;
+    act(() => {
+      pendingActivate = result.current.activate();
+    });
+    rerender({ enabled: false });
+
+    await act(async () => {
+      context.resolveDeferredResume?.();
+      await pendingActivate;
+    });
+
+    // Even if a frame somehow existed, scheduler stays suspended while disabled.
+    act(() => {
+      socket.dispatch("audio_frame", audioFrame(0));
+    });
+    await flushFrames();
+    expect(context.sources).toHaveLength(0);
 
     unmount();
   });

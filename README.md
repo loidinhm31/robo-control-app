@@ -62,7 +62,7 @@ packages/
 
 - **Real-time Rover Control**: Omnidirectional wheel commands via Socket.IO, 100ms command throttle
 - **6-DOF Arm Control**: Joint slider panel with position validation and home preset
-- **JPEG Video Streaming**: Live camera feed with Canvas-based detection overlays
+- **JPEG Video Streaming**: Open Camera Feed and select **Start Stream** after connecting. Turning the camera off stops video without stopping rover audio. Camera and transcription share the same rover audio toggle; media controls default to off until enabled, and per-rover camera/stream/audio states persist in `localStorage` across page reloads.
 - **Click-to-Track**: Map pixel coordinates to normalized detection bboxes, emit tracking commands
 - **Fleet Management**: Multi-rover selector with health metrics, fleet status monitoring
 - **Location Map**: Canvas 2D path visualization with zoom/pan, wheel kinematics integration

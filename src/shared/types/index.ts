@@ -129,6 +129,7 @@ export type {
   MediaState,
   AuthErrorReason,
   AuthErrorEvent,
+  EntityMediaState,
   AudioBinaryPayload,
   AudioFrameEvent,
   BrowserAudioFrameMetadata,

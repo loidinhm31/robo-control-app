@@ -9,17 +9,7 @@ import {
 } from "./media-state-storage";
 
 function resetLocalStorage(): Storage {
-  const existing = globalThis.localStorage as Storage | undefined;
-  if (
-    existing &&
-    typeof existing.clear === "function" &&
-    typeof existing.getItem === "function" &&
-    typeof existing.setItem === "function"
-  ) {
-    existing.clear();
-    return existing;
-  }
-
+  // Always install a fresh in-memory Storage so parallel workers do not share Node's --localstorage-file.
   const store = new Map<string, string>();
   const polyfill: Storage = {
     get length() {
@@ -128,10 +118,13 @@ describe("media-state-storage", () => {
 
   it("fails safely when localStorage throws", () => {
     const storage = resetLocalStorage();
-    vi.spyOn(storage, "getItem").mockImplementation(() => {
+    const target = Object.getPrototypeOf(storage) !== Object.prototype
+      ? (Object.getPrototypeOf(storage) as Storage)
+      : storage;
+    vi.spyOn(target, "getItem").mockImplementation(() => {
       throw new Error("SecurityError");
     });
-    vi.spyOn(storage, "setItem").mockImplementation(() => {
+    vi.spyOn(target, "setItem").mockImplementation(() => {
       throw new Error("QuotaExceededError");
     });
 

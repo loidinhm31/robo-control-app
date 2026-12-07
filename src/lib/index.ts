@@ -40,3 +40,9 @@ export {
   writeMediaState,
 } from "./media-state-storage";
 export type { PersistedMediaState } from "./media-state-storage";
+export {
+  isMediaReleasePending,
+  MEDIA_RELEASE_RETRY_DELAYS_MS,
+  MEDIA_RELEASE_UNCONFIRMED_MS,
+} from "./media-release-state";
+export type { MediaControlState } from "./media-release-state";
