@@ -107,9 +107,23 @@ async function installSocketIoStub(
         } else if (event === "stream_control" && payload && typeof payload === "object") {
           const command = (payload as { command?: string }).command;
           serverState.stream_enabled = command === "start";
+          if (serverState.stream_enabled) {
+            serverState.camera_enabled = true;
+          }
         } else if (event === "audio_control" && payload && typeof payload === "object") {
           const command = (payload as { command?: string }).command;
           serverState.audio_enabled = command === "start";
+        }
+        if (event === "camera_control" || event === "stream_control" || event === "audio_control") {
+          ws.send(
+            encodeSocketIoEvent("media_state", {
+              entity_id: ENTITY_ID,
+              camera_enabled: serverState.camera_enabled,
+              stream_enabled: serverState.stream_enabled,
+              audio_enabled: serverState.audio_enabled,
+              updated_at_ms: Date.now(),
+            }),
+          );
         }
       } catch {
         // Ignore malformed non-event frames in stub.
@@ -198,7 +212,12 @@ test.describe("media state persistence @camera-layout", () => {
       "aria-label",
       "Turn camera on",
     );
-    await expect(page.getByTestId("stream-stats-panel")).toBeHidden();
+    await expect(page.getByTestId("camera-stream-toggle")).toHaveAttribute(
+      "title",
+      "Start Stream",
+    );
+    await expect(page.getByTestId("camera-video-fps")).toHaveText("0.0 fps");
+    await expect(page.getByTestId("camera-video-frames")).toHaveText("0 frames");
     await expect(audioToggle).toHaveAttribute("aria-label", "Turn audio off");
 
     const storedBeforeReload = await page.evaluate(
@@ -217,7 +236,6 @@ test.describe("media state persistence @camera-layout", () => {
     await expect(page.getByText("[ONLINE]")).toBeVisible({ timeout: 15_000 });
     await openCameraFeed(page);
 
-    await expect(page.getByTestId("stream-stats-panel")).toBeHidden();
     await expect(page.getByTestId("camera-power-toggle")).toHaveAttribute(
       "aria-label",
       "Turn camera on",
@@ -226,6 +244,8 @@ test.describe("media state persistence @camera-layout", () => {
       "title",
       "Start Stream",
     );
+    await expect(page.getByTestId("camera-video-fps")).toHaveText("0.0 fps");
+    await expect(page.getByTestId("camera-video-frames")).toHaveText("0 frames");
     await expect(page.getByTestId("audio-power-toggle")).toHaveAttribute(
       "aria-label",
       "Turn audio off",
