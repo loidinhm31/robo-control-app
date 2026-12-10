@@ -1027,4 +1027,82 @@ describe("RoboRoverControl Phase 04 standby power integration", () => {
     expect((screen.getByTestId("arm-home-button") as HTMLButtonElement).disabled).toBe(false);
     expect(screen.queryByTestId("power-controls-disabled-banner")).toBeNull();
   });
+
+  it("zeros roverVelocity on standby/light_sleep so waking to active does not re-emit stale non-zero velocity", async () => {
+    vi.useFakeTimers();
+    try {
+      render(<RoboRoverControl />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const socket = socketMock.current!;
+
+      act(() => {
+        socket.dispatch("connect");
+        socket.dispatch("auth_token", "header.payload.signature");
+        socket.dispatch("fleet_status", {
+          selected_entity: "rover-a",
+          fleet_roster: ["rover-a"],
+          timestamp: 10,
+        });
+        socket.dispatch("power_state", {
+          ...powerStateFixtures.active,
+          entity_id: "rover-a",
+          updated_at_ms: 1_000,
+        });
+      });
+
+      act(() => {
+        vi.advanceTimersByTime(150);
+      });
+
+      const omegaSlider = screen.getByTestId("rover-omega-slider") as HTMLInputElement;
+      fireEvent.change(omegaSlider, { target: { value: "0.5" } });
+      expect(omegaSlider.value).toBe("0.5");
+      expect(socket.emit).toHaveBeenCalledWith("rover_command", {
+        command_type: "velocity",
+        v_x: 0,
+        v_y: 0,
+        omega_z: 0.5,
+      });
+
+      // Enter Light Sleep -> velocity resets to zero
+      act(() => {
+        socket.dispatch("power_state", {
+          ...powerStateFixtures.light_sleep,
+          entity_id: "rover-a",
+          updated_at_ms: 2_000,
+        });
+      });
+      expect(omegaSlider.disabled).toBe(true);
+      expect(omegaSlider.value).toBe("0");
+
+      // Advance past throttle window and wake back to Active -> must not re-emit omega_z=0.5
+      act(() => {
+        vi.advanceTimersByTime(150);
+      });
+      socket.emit.mockClear();
+
+      act(() => {
+        socket.dispatch("power_state", {
+          ...powerStateFixtures.active,
+          entity_id: "rover-a",
+          updated_at_ms: 3_000,
+        });
+      });
+      expect(omegaSlider.disabled).toBe(false);
+      expect(omegaSlider.value).toBe("0");
+
+      const roverCommands = socket.emit.mock.calls
+        .filter(([event]) => event === "rover_command")
+        .map(([, payload]) => payload as { command_type: string; v_x?: number; v_y?: number; omega_z?: number });
+      expect(roverCommands.every((cmd) => (cmd.v_x ?? 0) === 0 && (cmd.v_y ?? 0) === 0 && (cmd.omega_z ?? 0) === 0)).toBe(true);
+      expect(socket.emit).not.toHaveBeenCalledWith(
+        "rover_command",
+        expect.objectContaining({ omega_z: 0.5 }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

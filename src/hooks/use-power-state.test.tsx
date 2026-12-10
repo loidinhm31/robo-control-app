@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { StrictMode, type ReactNode } from "react";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PowerCommandRequest, PowerStateSnapshot } from "../shared/types";
@@ -244,6 +245,57 @@ describe("useStandbyPower", () => {
     expect(result.current.lastRejectedCommand).toEqual(
       commandRejectedFixtures[0],
     );
+  });
+
+  it("clears lastRejectedCommand and matching lastError when power_state transitions back to active under StrictMode", () => {
+    const socket = new FakeSocket();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <StrictMode>{children}</StrictMode>
+    );
+    const { result } = renderHook(
+      () => useStandbyPower(socket as never, true, "rover-kiwi", "rover-kiwi"),
+      { wrapper },
+    );
+
+    act(() => {
+      socket.dispatch("power_state", {
+        ...powerStateFixtures.standby,
+        entity_id: "rover-kiwi",
+        updated_at_ms: 1_000,
+      });
+      socket.dispatch("command_rejected", {
+        ...commandRejectedFixtures[0],
+        entity_id: "rover-kiwi",
+      });
+    });
+    expect(result.current.lastRejectedCommand).toEqual({
+      ...commandRejectedFixtures[0],
+      entity_id: "rover-kiwi",
+    });
+    expect(result.current.lastError).toBe(commandRejectedFixtures[0].detail);
+
+    // Non-interactive update (waking) retains rejection banner and error.
+    act(() => {
+      socket.dispatch("power_state", {
+        ...powerStateFixtures.waking,
+        entity_id: "rover-kiwi",
+        updated_at_ms: 1_500,
+      });
+    });
+    expect(result.current.lastRejectedCommand).not.toBeNull();
+    expect(result.current.lastError).toBe(commandRejectedFixtures[0].detail);
+
+    // Transition back to active clears both lastRejectedCommand and matching lastError.
+    act(() => {
+      socket.dispatch("power_state", {
+        ...powerStateFixtures.active,
+        entity_id: "rover-kiwi",
+        updated_at_ms: 2_000,
+      });
+    });
+    expect(result.current.mode).toBe("active");
+    expect(result.current.lastRejectedCommand).toBeNull();
+    expect(result.current.lastError).toBeNull();
   });
 
   it("resets state on disconnect and expires pending requests after 190_000 ms", () => {

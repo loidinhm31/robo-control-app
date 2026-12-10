@@ -833,6 +833,16 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
     sendThrottled,
   ]);
 
+  // Reset velocity when global power controls disable so waking cannot re-emit stale motion.
+  useEffect(() => {
+    if (!globalPowerControlsDisabled) return;
+    setRoverVelocity((prev) =>
+      prev.v_x === 0 && prev.v_y === 0 && prev.omega_z === 0
+        ? prev
+        : { v_x: 0, v_y: 0, omega_z: 0 },
+    );
+  }, [globalPowerControlsDisabled]);
+
   // Real-time ROVER velocity control
   useEffect(() => {
     if (!connection.isConnected || globalPowerControlsDisabled) return;

@@ -64,6 +64,10 @@ export function useStandbyPower(
   );
   const entityIdRef = useRef<string | null>(entityId);
   entityIdRef.current = entityId;
+  const lastRejectedCommandRef = useRef<CommandRejectedPayload | null>(
+    lastRejectedCommand,
+  );
+  lastRejectedCommandRef.current = lastRejectedCommand;
 
   const clearPendingTimers = useCallback(() => {
     pendingTimersRef.current.forEach((timer) => clearTimeout(timer));
@@ -75,6 +79,7 @@ export function useStandbyPower(
     setSnapshotsByEntity(new Map());
     setPendingRequestIds(new Set());
     setLastError(null);
+    lastRejectedCommandRef.current = null;
     setLastRejectedCommand(null);
   }, [clearPendingTimers]);
 
@@ -111,17 +116,16 @@ export function useStandbyPower(
         next.set(incoming.entity_id, incoming);
         return next;
       });
-      setLastRejectedCommand((current) => {
-        if (
-          current &&
-          current.entity_id === incoming.entity_id &&
-          isRoverInteractive(incoming.mode)
-        ) {
-          setLastError((err) => (err === current.detail ? null : err));
-          return null;
-        }
-        return current;
-      });
+      const currentRejected = lastRejectedCommandRef.current;
+      if (
+        currentRejected &&
+        currentRejected.entity_id === incoming.entity_id &&
+        isRoverInteractive(incoming.mode)
+      ) {
+        lastRejectedCommandRef.current = null;
+        setLastRejectedCommand(null);
+        setLastError((err) => (err === currentRejected.detail ? null : err));
+      }
     };
 
     const handlePowerCommandResult = (reply: PowerCommandReply) => {
@@ -157,12 +161,14 @@ export function useStandbyPower(
         );
       } else {
         setLastError(null);
+        lastRejectedCommandRef.current = null;
         setLastRejectedCommand(null);
       }
     };
 
     const handleCommandRejected = (payload: CommandRejectedPayload) => {
       if (payload.entity_id !== entityIdRef.current) return;
+      lastRejectedCommandRef.current = payload;
       setLastRejectedCommand(payload);
       setLastError(payload.detail);
     };
@@ -224,6 +230,7 @@ export function useStandbyPower(
       trackPending(id);
       setPendingRequestIds((current) => new Set(current).add(id));
       setLastError(null);
+      lastRejectedCommandRef.current = null;
       setLastRejectedCommand(null);
       return true;
     },
@@ -285,6 +292,7 @@ export function useStandbyPower(
 
   const clearError = useCallback(() => {
     setLastError(null);
+    lastRejectedCommandRef.current = null;
     setLastRejectedCommand(null);
   }, []);
 
