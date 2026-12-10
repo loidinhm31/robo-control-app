@@ -1,56 +1,69 @@
-import type { PowerEvent, PowerStatus, PowerTransition } from "../shared/types";
+import {
+  MAX_STANDBY_CYCLE_INTERVAL_SECS,
+  MIN_STANDBY_CYCLE_INTERVAL_SECS,
+  type PowerMode,
+  type PowerStateSnapshot,
+} from "../shared/types";
 
-export interface PowerStateSnapshot {
-  entityId: string | null;
-  live: PowerStatus | null;
-  historical: PowerStatus | null;
-  transition: PowerTransition | null;
-  events: Map<string, PowerEvent>;
-  historyCursor: string | null;
-  pendingRequestIds: Set<string>;
-  wakeDemandExpiresAt: number | null;
-  error: string | null;
-}
-
-export const EMPTY_POWER_STATE: PowerStateSnapshot = {
-  entityId: null, live: null, historical: null, transition: null, events: new Map(), historyCursor: null, pendingRequestIds: new Set(), wakeDemandExpiresAt: null, error: null,
+const POWER_MODE_LABELS: Record<PowerMode, string> = {
+  active: "Active",
+  light_sleep: "Light Sleep",
+  standby: "Standby",
+  cycle_clip: "Cycle Clip",
+  waking: "Waking",
+  unreachable: "Unreachable",
+  error: "Error",
 };
 
-/** Authority ordering is protocol ordering, never JavaScript object ordering. */
-export function comparePowerAuthority(
-  left: PowerStatus["authority"],
-  right: PowerStatus["authority"],
-): number {
-  if (left.epoch !== right.epoch) return left.epoch - right.epoch;
-  return left.sequence - right.sequence;
-}
-
-export function shouldReplacePowerStatus(current: PowerStatus | null, incoming: PowerStatus): boolean {
-  return current === null
-    || comparePowerAuthority(incoming.authority, current.authority) > 0
-    || (comparePowerAuthority(incoming.authority, current.authority) === 0
-      && incoming.updated_at_ms >= current.updated_at_ms);
-}
-
-export function shouldReplacePowerTransition(
-  current: PowerTransition | null,
-  incoming: PowerTransition,
+/**
+ * `updated_at_ms` orders snapshots that share the same `boot_id` (or when `boot_id` is absent).
+ * If `boot_id` changes, accept the incoming snapshot unconditionally so a restarted rover
+ * with clock drift is never ignored.
+ */
+export function shouldReplacePowerSnapshot(
+  current: PowerStateSnapshot | null,
+  incoming: PowerStateSnapshot,
 ): boolean {
-  return current === null || comparePowerAuthority(incoming.authority, current.authority) >= 0;
+  if (current === null) return true;
+  const currentBootId = current.boot_id ?? null;
+  const incomingBootId = incoming.boot_id ?? null;
+  if (currentBootId !== incomingBootId) {
+    return true;
+  }
+  return incoming.updated_at_ms >= current.updated_at_ms;
 }
 
-export function acceptPowerEvents(current: Map<string, PowerEvent>, incoming: readonly PowerEvent[]): Map<string, PowerEvent> {
-  const next = new Map(current);
-  incoming.forEach((event) => next.set(event.event_id, event));
-  return next;
+export function powerModeLabel(mode: PowerMode | null): string {
+  if (mode === null) return "Awaiting state";
+  return POWER_MODE_LABELS[mode];
 }
 
-export function sortedPowerEvents(events: Map<string, PowerEvent>): PowerEvent[] {
-  return [...events.values()].sort((left, right) => right.occurred_at_ms - left.occurred_at_ms || left.event_id.localeCompare(right.event_id));
+export function isRoverInteractive(mode: PowerMode | null): boolean {
+  return mode === null || mode === "active" || mode === "error";
 }
 
-export function powerStatusLabel(status: PowerStatus | null, hasHistory: boolean): string {
-  if (status?.state === "authority_unknown") return "Authority unavailable";
-  if (status) return status.state.replace(/_/g, " ");
-  return hasHistory ? "Historical / stale" : "Awaiting live authority";
+export function validateCycleIntervalSeconds(secs: number): string | null {
+  if (!Number.isFinite(secs) || !Number.isInteger(secs)) {
+    return "Cycle interval must be a whole number of seconds.";
+  }
+  if (
+    secs < MIN_STANDBY_CYCLE_INTERVAL_SECS ||
+    secs > MAX_STANDBY_CYCLE_INTERVAL_SECS
+  ) {
+    return `Cycle interval must be between ${MIN_STANDBY_CYCLE_INTERVAL_SECS}s (5m) and ${MAX_STANDBY_CYCLE_INTERVAL_SECS}s (24h).`;
+  }
+  return null;
+}
+
+export function formatCountdownMs(remainingMs: number): string {
+  const totalSeconds = Math.max(0, Math.floor(remainingMs / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const mm = minutes.toString().padStart(2, "0");
+  const ss = seconds.toString().padStart(2, "0");
+  if (hours > 0) {
+    return `${hours.toString().padStart(2, "0")}:${mm}:${ss}`;
+  }
+  return `${mm}:${ss}`;
 }

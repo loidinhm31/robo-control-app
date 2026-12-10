@@ -9,6 +9,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type {
+  PowerCommandRequest,
   ResourceSnapshot,
   SpeechTranscription,
   SttStatus,
@@ -64,6 +65,8 @@ vi.mock("socket.io-client", () => ({
 }));
 
 import { readMediaState, writeMediaState } from "../../lib";
+import { powerStateFixtures } from "../../shared/types/power-fixtures";
+import { recordingClipFixture } from "../../shared/types/recording-fixtures";
 import { RoboRoverControl } from "./RoboRoverControl";
 
 const readyStatus: SttStatus = {
@@ -915,5 +918,113 @@ describe("RoboRoverControl unified media persistence and sync", () => {
     });
     expect(screen.getByTestId("camera-power-toggle").getAttribute("aria-label")).toBe("Stopping camera");
     expect(screen.getByTestId("audio-power-toggle").getAttribute("aria-label")).toBe("Stopping audio");
+  });
+});
+
+describe("RoboRoverControl Phase 04 standby power integration", () => {
+  beforeEach(() => {
+    resetWebStorage("localStorage");
+    resetWebStorage("sessionStorage");
+    socketMock.current = new FakeSocket();
+    socketMock.io.mockReset();
+    socketMock.io.mockImplementation(() => socketMock.current);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("disables rover-bound controls in Standby while keeping Wake, STOP, and clip browsing/playback usable", async () => {
+    render(<RoboRoverControl />);
+    await waitFor(() => expect(socketMock.io).toHaveBeenCalledTimes(1));
+    const socket = socketMock.current!;
+
+    act(() => {
+      socket.dispatch("connect");
+      socket.dispatch("auth_token", "header.payload.signature");
+      socket.dispatch("fleet_status", {
+        selected_entity: "rover-a",
+        fleet_roster: ["rover-a", "rover-b"],
+        timestamp: 10,
+      });
+      socket.dispatch("stt_status", { ...readyStatus, state: "standby" });
+      socket.dispatch("power_state", {
+        ...powerStateFixtures.standby,
+        entity_id: "rover-a",
+      });
+    });
+
+    expect(screen.getByTestId("power-control-panel")).toBeTruthy();
+    expect(screen.getByTestId("power-mode-badge").textContent).toContain("STANDBY");
+    expect(screen.getByTestId("power-controls-disabled-banner").textContent).toContain(
+      "Standby",
+    );
+
+    // Drive/arm controls disabled
+    expect((screen.getByTestId("rover-omega-slider") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByTestId("arm-home-button") as HTMLButtonElement).disabled).toBe(true);
+
+    // Camera/audio/stream/record toggles disabled in Standby
+    fireEvent.click(screen.getByTestId("camera-feed-open"));
+    expect((screen.getByTestId("camera-stream-toggle") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("camera-power-toggle") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("audio-power-toggle") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("camera-record-toggle") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("camera-power-disabled-banner")).toBeTruthy();
+
+    // [ STOP ] stays enabled
+    const stopButton = screen.getByText("[ STOP ]").closest("button") as HTMLButtonElement;
+    expect(stopButton.disabled).toBe(false);
+
+    // Recordings view disables manual Start while keeping clip browsing & playback usable
+    fireEvent.click(screen.getByTestId("recordings-view-tab"));
+    expect((screen.getByTestId("recording-start-rover-a") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("recording-disabled-reason-rover-a").textContent).toContain("Standby");
+
+    const clipListReq = socket.emit.mock.calls.find(([event]) => event === "recording_clip_list")?.[1] as { request_id: string };
+    act(() => {
+      socket.dispatch("recording_clip_list_result", {
+        protocol_version: 1,
+        request_id: clipListReq.request_id,
+        accepted: true,
+        clips: [recordingClipFixture],
+        reason_code: null,
+        detail: null,
+      });
+    });
+    fireEvent.click(screen.getByText(recordingClipFixture.relative_path));
+    expect(socket.emit).toHaveBeenCalledWith(
+      "recording_playback_ticket",
+      expect.objectContaining({ recording_id: recordingClipFixture.recording_id }),
+    );
+
+    // Return to control view and click Wake -> emits power_command wake; active restores controls
+    fireEvent.click(screen.getByTestId("control-view-tab"));
+    socket.emit.mockClear();
+    fireEvent.click(screen.getByTestId("power-wake-btn"));
+    const powerCall = socket.emit.mock.calls.find(([event]) => event === "power_command");
+    expect(powerCall).toBeDefined();
+    const wakeReq = powerCall![1] as PowerCommandRequest;
+    expect(wakeReq).toMatchObject({
+      protocol_version: 1,
+      entity_id: "rover-a",
+      action: "wake",
+    });
+
+    act(() => {
+      socket.dispatch("power_command_result", {
+        protocol_version: 1,
+        request_id: wakeReq.request_id,
+        accepted: true,
+        reason_code: null,
+        detail: null,
+        snapshot: { ...powerStateFixtures.active, entity_id: "rover-a" },
+      });
+    });
+
+    expect((screen.getByTestId("rover-omega-slider") as HTMLInputElement).disabled).toBe(false);
+    expect((screen.getByTestId("arm-home-button") as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByTestId("power-controls-disabled-banner")).toBeNull();
   });
 });
