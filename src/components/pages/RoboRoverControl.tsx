@@ -769,12 +769,16 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
       addLog("Cannot send TTS - not connected", "error");
       return;
     }
+    if (globalPowerControlsDisabled) {
+      addLog(globalPowerDisabledReason ?? "TTS disabled while rover is not active", "warning");
+      return;
+    }
     socketRef.current.emit("tts_command", { text });
     setConnection((prev) => ({
       ...prev,
       commandsSent: prev.commandsSent + 1,
     }));
-  }, [addLog, connection.isConnected]);
+  }, [addLog, connection.isConnected, globalPowerControlsDisabled, globalPowerDisabledReason]);
 
   const sendTtsConfigUpdate = useCallback((update: TtsConfigUpdate) => {
     if (!connection.isConnected || !socketRef.current) {
