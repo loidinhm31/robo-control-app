@@ -2,7 +2,7 @@
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { SpeechTranscription, SttStatus } from "../../shared/types";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { TranscriptionDisplay } from "./TranscriptionDisplay";
 
 const status: SttStatus = {
@@ -54,5 +54,160 @@ describe("TranscriptionDisplay", () => {
     expect(screen.getByTestId("rover-entity-badge").textContent).toBe("rover-1");
     expect(document.body.textContent).not.toContain("NaN%");
     expect(document.body.textContent).toContain("vi-vad-offline");
+  });
+
+  it("supports starting and stopping audio in active mode when both callbacks are provided", () => {
+    const onStartAudio = vi.fn();
+    const onStopAudio = vi.fn();
+
+    const { rerender } = render(
+      <TranscriptionDisplay
+        transcriptions={[]}
+        sttStatus={status}
+        isAudioActive={false}
+        onStartAudio={onStartAudio}
+        onStopAudio={onStopAudio}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("STT ready"));
+    const startButton = screen.getByRole("button", { name: "Rover audio Start" }) as HTMLButtonElement;
+    expect(startButton.type).toBe("button");
+    fireEvent.click(startButton);
+    expect(onStartAudio).toHaveBeenCalledTimes(1);
+    expect(onStopAudio).not.toHaveBeenCalled();
+
+    rerender(
+      <TranscriptionDisplay
+        transcriptions={[]}
+        sttStatus={status}
+        isAudioActive={true}
+        onStartAudio={onStartAudio}
+        onStopAudio={onStopAudio}
+      />,
+    );
+
+    const stopButton = screen.getByRole("button", { name: "Rover audio Stop" }) as HTMLButtonElement;
+    fireEvent.click(stopButton);
+    expect(onStopAudio).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows stopping active audio when onStartAudio is undefined (Light Sleep / Standby) and hides Start when inactive", () => {
+    const onStopAudio = vi.fn();
+
+    const { rerender } = render(
+      <TranscriptionDisplay
+        transcriptions={[]}
+        sttStatus={status}
+        isAudioActive={true}
+        onStartAudio={undefined}
+        onStopAudio={onStopAudio}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("STT ready"));
+    expect(screen.queryByRole("button", { name: "Rover audio Start" })).toBeNull();
+    const stopButton = screen.getByRole("button", { name: "Rover audio Stop" }) as HTMLButtonElement;
+    expect(stopButton.disabled).toBe(false);
+    fireEvent.click(stopButton);
+    expect(onStopAudio).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <TranscriptionDisplay
+        transcriptions={[]}
+        sttStatus={status}
+        isAudioActive={false}
+        onStartAudio={undefined}
+        onStopAudio={onStopAudio}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: "Rover audio Start" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Rover audio Stop" })).toBeNull();
+  });
+
+  it("renders stopping and unconfirmed retry-stop controls when onStartAudio is undefined", () => {
+    const onStopAudio = vi.fn();
+    const onRetryStopAudio = vi.fn();
+    const onForceDisconnect = vi.fn();
+
+    const { rerender } = render(
+      <TranscriptionDisplay
+        transcriptions={[]}
+        sttStatus={status}
+        isAudioActive={false}
+        audioReleaseState="stopping"
+        onStartAudio={undefined}
+        onStopAudio={onStopAudio}
+        onRetryStopAudio={onRetryStopAudio}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("STT ready"));
+    const stoppingButton = screen.getByRole("button", { name: "Rover audio Stopping..." }) as HTMLButtonElement;
+    expect(stoppingButton.disabled).toBe(false);
+    fireEvent.click(stoppingButton);
+    expect(onRetryStopAudio).toHaveBeenCalledTimes(1);
+    expect(onStopAudio).not.toHaveBeenCalled();
+
+    rerender(
+      <TranscriptionDisplay
+        transcriptions={[]}
+        sttStatus={status}
+        isAudioActive={false}
+        audioReleaseState="unconfirmed"
+        onStartAudio={undefined}
+        onStopAudio={onStopAudio}
+        onRetryStopAudio={onRetryStopAudio}
+        onForceDisconnect={onForceDisconnect}
+      />,
+    );
+
+    expect(screen.getByTestId("audio-release-unconfirmed")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry audio Stop" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    expect(onRetryStopAudio).toHaveBeenCalledTimes(3);
+    expect(onForceDisconnect).toHaveBeenCalledTimes(1);
+
+    // Falls back to onStopAudio if onRetryStopAudio is omitted
+    rerender(
+      <TranscriptionDisplay
+        transcriptions={[]}
+        sttStatus={status}
+        isAudioActive={false}
+        audioReleaseState="unconfirmed"
+        onStartAudio={undefined}
+        onStopAudio={onStopAudio}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Retry audio Stop" }));
+    expect(onStopAudio).toHaveBeenCalledTimes(1);
+  });
+
+  it("omits audio stop/retry buttons when media is not ready (all audio callbacks undefined)", () => {
+    const { rerender } = render(
+      <TranscriptionDisplay
+        transcriptions={[]}
+        sttStatus={status}
+        isAudioActive={true}
+        audioReleaseState="idle"
+      />,
+    );
+
+    fireEvent.click(screen.getByText("STT ready"));
+    expect(screen.queryByRole("button", { name: /Rover audio/i })).toBeNull();
+
+    rerender(
+      <TranscriptionDisplay
+        transcriptions={[]}
+        sttStatus={status}
+        isAudioActive={false}
+        audioReleaseState="unconfirmed"
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: /Retry audio Stop/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 });

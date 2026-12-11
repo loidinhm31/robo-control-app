@@ -88,32 +88,27 @@ export type {
   LifecycleTarget,
 } from "./lifecycle";
 
-// Workload power coordination
-export { POWER_PROTOCOL_VERSION } from "./power";
+// Standby power coordination
+export {
+  POWER_PROTOCOL_VERSION,
+  DEFAULT_STANDBY_CYCLE_INTERVAL_SECS,
+  MIN_STANDBY_CYCLE_INTERVAL_SECS,
+  MAX_STANDBY_CYCLE_INTERVAL_SECS,
+  DEFAULT_CYCLE_CLIP_SECONDS,
+  MAX_CYCLE_ID_LEN,
+} from "./power";
 export type {
-  PowerAuthority,
-  PowerAuthoritySnapshot,
-  PowerCommand,
-  PowerCommandAction,
-  PowerCommandResult,
-  PowerDemand,
-  PowerDemandAction,
-  PowerDemandPriority,
-  PowerDemandSource,
-  PowerEvent,
-  PowerEventType,
-  PowerHistoryQuery,
-  PowerHistoryResult,
-  PowerPolicy,
-  PowerPolicyRequest,
-  PowerProfile,
+  BrowserPowerAction,
+  CommandRejectedPayload,
+  GatedSocketCommand,
+  PowerAction,
+  PowerCommandReply,
+  PowerCommandRequest,
+  PowerMode,
+  PowerReason,
   PowerReasonCode,
   PowerRole,
-  PowerState,
-  PowerStatus,
-  PowerTransition,
-  PowerWakeRequest,
-  PowerWakeResult,
+  PowerStateSnapshot,
 } from "./power";
 
 // UI

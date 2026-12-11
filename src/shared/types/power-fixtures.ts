@@ -1,11 +1,31 @@
 import rawFixture from "./power-v1.json";
-import type { PowerCommand, PowerCommandResult, PowerEvent, PowerStatus, PowerTransition } from "./power";
+import type {
+  CommandRejectedPayload,
+  PowerCommandReply,
+  PowerCommandRequest,
+  PowerMode,
+  PowerStateSnapshot,
+} from "./power";
 
-type PowerFixture = { command: PowerCommand; result: PowerCommandResult; status: PowerStatus; transition: PowerTransition; event: PowerEvent };
-const powerFixture = rawFixture as unknown as PowerFixture;
+interface PowerFixtureBundle {
+  commands: {
+    set_light_sleep: Extract<PowerCommandRequest, { action: "set_light_sleep" }>;
+    set_standby: Extract<PowerCommandRequest, { action: "set_standby" }>;
+    wake: Extract<PowerCommandRequest, { action: "wake" }>;
+    set_cycle_interval: Extract<PowerCommandRequest, { action: "set_cycle_interval" }>;
+  };
+  snapshots: Record<PowerMode, PowerStateSnapshot>;
+  results: {
+    accepted_standby: PowerCommandReply;
+    not_selected_rover: PowerCommandReply;
+    busy_transition: PowerCommandReply;
+  };
+  command_rejected: CommandRejectedPayload[];
+}
 
-export const powerCommandFixture = powerFixture.command;
-export const powerCommandResultFixture = powerFixture.result;
-export const powerStatusFixture = powerFixture.status;
-export const powerTransitionFixture = powerFixture.transition;
-export const powerEventFixture = powerFixture.event;
+const powerFixture = rawFixture as unknown as PowerFixtureBundle;
+
+export const powerCommandFixtures = powerFixture.commands;
+export const powerStateFixtures = powerFixture.snapshots;
+export const powerCommandResultFixtures = powerFixture.results;
+export const commandRejectedFixtures = powerFixture.command_rejected;

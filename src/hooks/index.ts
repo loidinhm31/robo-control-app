@@ -39,7 +39,14 @@ export {
   type UseMediaStateOptions,
   type UseMediaStateReturn,
 } from "./use-media-state";
-export { usePowerState, type UsePowerStateResult } from "./use-power-state";
+export {
+  POWER_COMMAND_TIMEOUT_MS,
+  useStandbyPower,
+  usePowerState,
+  type StandbyPowerSocket,
+  type UseStandbyPowerResult,
+  type UsePowerStateResult,
+} from "./use-power-state";
 
 export {
   useAudioStream,

@@ -56,6 +56,8 @@ interface VoiceControlsProps {
   lastTtsResult: TtsCommandResult | null;
   onSendTts: (text: string) => void;
   onUpdateTtsConfig: (update: TtsConfigUpdate) => void;
+  powerDisabled?: boolean;
+  powerDisabledReason?: string | null;
   onLog?: (
     message: string,
     type?: "info" | "success" | "error" | "warning",
@@ -67,9 +69,13 @@ function browserDisabledReason(
   isAuthenticated: boolean,
   sttStatus: SttStatus | null,
   selectedEntityId: string | null,
+  powerDisabled = false,
+  powerDisabledReason: string | null = null,
 ): string | null {
   if (!isConnected) return "Connect to the Orchestra server first.";
   if (!isAuthenticated) return "Wait for an authenticated session.";
+  if (sttStatus?.state === "standby") return "Central STT is in standby.";
+  if (powerDisabled) return powerDisabledReason ?? "Rover is not active.";
   if (!sttStatus) return "Waiting for authoritative STT status.";
   if (sttStatus.state === "loading") return "The central STT model is loading.";
   if (sttStatus.state === "error") return "Central STT is unavailable.";
@@ -100,6 +106,8 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
   lastTtsResult,
   onSendTts,
   onUpdateTtsConfig,
+  powerDisabled = false,
+  powerDisabledReason = null,
   onLog,
 }) => {
   const [ttsText, setTtsText] = useState("");
@@ -134,6 +142,8 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
     isAuthenticated,
     sttStatus,
     selectedEntityId,
+    powerDisabled,
+    powerDisabledReason,
   );
   const browserCapture = useBrowserVoiceCapture({
     socket,
@@ -166,9 +176,11 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
     ? "Connect to the Orchestra server first."
     : !isAuthenticated
       ? "Wait for an authenticated session."
-      : isWalkieActive || isWalkieStarting
-        ? "Live walkie-talkie has priority over local TTS."
-        : null;
+      : powerDisabled
+        ? (powerDisabledReason ?? "Rover is not active.")
+        : isWalkieActive || isWalkieStarting
+          ? "Live walkie-talkie has priority over local TTS."
+          : null;
 
   const pushAlert = useCallback(
     (nextAlert: VoiceAlertItem | null): void => {
@@ -554,7 +566,7 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
               <button
                 type="button"
                 onClick={() => void toggleWalkieTalkie()}
-                disabled={!isConnected || isWalkieStarting}
+                disabled={!isConnected || isWalkieStarting || (powerDisabled && !isWalkieActive)}
                 data-testid="walkie-toggle"
                 className={`w-full rounded-lg px-4 py-2 font-semibold transition-all duration-200 ${
                   isWalkieActive
@@ -568,6 +580,15 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
                     ? "Stop"
                     : "Start"}
               </button>
+              {powerDisabled && !isWalkieActive && (
+                <p
+                  data-testid="walkie-disabled-reason"
+                  role="status"
+                  className="text-xs text-amber-200"
+                >
+                  {powerDisabledReason ?? "Rover is not active."}
+                </p>
+              )}
               {isWalkieActive && (
                 <div>
                   <div className="mb-1 flex justify-between text-xs text-white/60">

@@ -63,13 +63,19 @@ import { RobotLocationMap } from "../features/LocationMap";
 import { TranscriptionDisplay } from "../features/TranscriptionDisplay";
 import { VoiceControls } from "../features/VoiceControls";
 import { FloatingMetrics } from "../features/FloatingMetrics";
+import { PowerControlPanel } from "../features/power-control-panel";
 import { MediaRecordingPage } from "./media-recording-page";
 import { RecordingSchedulerPage } from "./recording-scheduler-page";
 import { IconBadge } from "../atoms";
 import { CollapsibleSection } from "../molecules";
 import { FleetSelector, JointControlPanel, ServerSettings, type SocketAuth } from "../organisms";
 import { detectMixedContent } from "../../utils/url-validation";
-import { readMediaState, type MediaControlState } from "../../lib";
+import {
+  isRoverInteractive,
+  powerModeLabel,
+  readMediaState,
+  type MediaControlState,
+} from "../../lib";
 import {
   isRecordingSessionActive,
   useAudioStream,
@@ -77,6 +83,7 @@ import {
   useMediaReleaseRetry,
   useMediaState,
   useRecordingStore,
+  useStandbyPower,
 } from "../../hooks";
 import { useRecordingScheduleStore } from "../../hooks";
 
@@ -205,6 +212,26 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
   const effectiveFleetStatus = fleetStatus && mediaEntityId
     ? { ...fleetStatus, selected_entity: mediaEntityId }
     : fleetStatus;
+  const globalSelectedEntity = fleetStatus?.selected_entity ?? null;
+  const viewedEntityId = effectiveFleetStatus?.selected_entity ?? null;
+  const standbyPower = useStandbyPower(
+    activeSocket,
+    sessionActive,
+    viewedEntityId,
+    globalSelectedEntity,
+  );
+  const globalPowerSnapshot = globalSelectedEntity
+    ? (standbyPower.snapshotsByEntity.get(globalSelectedEntity) ?? null)
+    : null;
+  const globalPowerMode = globalPowerSnapshot?.mode ?? null;
+  const globalPowerControlsDisabled = !isRoverInteractive(globalPowerMode);
+  const viewedPowerControlsDisabled = !standbyPower.isInteractive;
+  const globalPowerDisabledReason = globalPowerControlsDisabled
+    ? `Rover controls disabled while ${globalSelectedEntity ?? "rover"} is in ${powerModeLabel(globalPowerMode)}. Wake rover to resume control.`
+    : null;
+  const viewedPowerDisabledReason = viewedPowerControlsDisabled
+    ? `Media controls disabled while ${viewedEntityId ?? "rover"} is in ${powerModeLabel(standbyPower.mode)}. Wake rover to resume streaming.`
+    : null;
   const audioDebugEnabled = (
     Boolean((import.meta as ImportMeta & { env?: { DEV?: boolean } }).env?.DEV) &&
       typeof window !== "undefined" &&
@@ -244,10 +271,10 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
   const { activate: activateAudio } = audioStream;
 
   useEffect(() => {
-    if (mediaReady && audioControlState === "on") {
+    if (mediaReady && !viewedPowerControlsDisabled && audioControlState === "on") {
       void activateAudio();
     }
-  }, [activateAudio, audioControlState, mediaReady]);
+  }, [activateAudio, audioControlState, mediaReady, viewedPowerControlsDisabled]);
 
   const socketRef = useRef<RoboFleetSocket | null>(null);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -661,6 +688,10 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
 
   const setRoverAudio = useCallback((enabled: boolean) => {
     if (!mediaReady || !activeSocket?.connected) return;
+    if (enabled && viewedPowerControlsDisabled) {
+      addLog(viewedPowerDisabledReason ?? "Audio start disabled while rover is not active", "warning");
+      return;
+    }
     if (enabled && audioReleaseStateRef.current === "idle") {
       void activateAudio();
       if (!startMediaAudio()) {
@@ -676,7 +707,7 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
     }
     setAudioReleaseState("stopping");
     addLog("Audio release requested", "info");
-  }, [activateAudio, activeSocket, addLog, mediaReady, startMediaAudio, stopMediaAudio]);
+  }, [activateAudio, activeSocket, addLog, mediaReady, startMediaAudio, stopMediaAudio, viewedPowerControlsDisabled, viewedPowerDisabledReason]);
 
   const toggleAudio = useCallback((): boolean => {
     if (!mediaReady || !activeSocket?.connected) {
@@ -694,6 +725,10 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
     }
     const currentEnabled = mediaState.audioEnabled;
     const nextEnabled = !currentEnabled;
+    if (nextEnabled && viewedPowerControlsDisabled) {
+      addLog(viewedPowerDisabledReason ?? "Audio start disabled while rover is not active", "warning");
+      return currentEnabled;
+    }
     if (nextEnabled) {
       void activateAudio();
     }
@@ -715,7 +750,7 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
       nextEnabled ? "success" : "info",
     );
     return nextEnabled;
-  }, [activateAudio, activeSocket, addLog, mediaReady, mediaState.audioEnabled, setRoverAudio, toggleMediaAudio]);
+  }, [activateAudio, activeSocket, addLog, mediaReady, mediaState.audioEnabled, setRoverAudio, toggleMediaAudio, viewedPowerControlsDisabled, viewedPowerDisabledReason]);
 
   useMediaReleaseRetry(
     audioControlState,
@@ -734,12 +769,16 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
       addLog("Cannot send TTS - not connected", "error");
       return;
     }
+    if (globalPowerControlsDisabled) {
+      addLog(globalPowerDisabledReason ?? "TTS disabled while rover is not active", "warning");
+      return;
+    }
     socketRef.current.emit("tts_command", { text });
     setConnection((prev) => ({
       ...prev,
       commandsSent: prev.commandsSent + 1,
     }));
-  }, [addLog, connection.isConnected]);
+  }, [addLog, connection.isConnected, globalPowerControlsDisabled, globalPowerDisabledReason]);
 
   const sendTtsConfigUpdate = useCallback((update: TtsConfigUpdate) => {
     if (!connection.isConnected || !socketRef.current) {
@@ -767,7 +806,7 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
 
   // Real-time ARM joint control
   useEffect(() => {
-    if (!connection.isConnected) return;
+    if (!connection.isConnected || globalPowerControlsDisabled) return;
 
     const sendJointUpdate = () => {
       const command: WebArmCommand = {
@@ -793,13 +832,24 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
     jointPositions.wrist_roll,
     jointPositions.gripper,
     connection.isConnected,
+    globalPowerControlsDisabled,
     sendArmCommand,
     sendThrottled,
   ]);
 
+  // Reset velocity when global power controls disable so waking cannot re-emit stale motion.
+  useEffect(() => {
+    if (!globalPowerControlsDisabled) return;
+    setRoverVelocity((prev) =>
+      prev.v_x === 0 && prev.v_y === 0 && prev.omega_z === 0
+        ? prev
+        : { v_x: 0, v_y: 0, omega_z: 0 },
+    );
+  }, [globalPowerControlsDisabled]);
+
   // Real-time ROVER velocity control
   useEffect(() => {
-    if (!connection.isConnected) return;
+    if (!connection.isConnected || globalPowerControlsDisabled) return;
 
     const sendVelocityUpdate = () => {
       const command: WebRoverCommand = {
@@ -815,6 +865,7 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
   }, [
     roverVelocity,
     connection.isConnected,
+    globalPowerControlsDisabled,
     sendRoverCommand,
     sendThrottled,
   ]);
@@ -847,7 +898,7 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
 
   // Joystick move handler
   const handleJoystickMove = useCallback((event: IJoystickUpdateEvent) => {
-    if (!event.x || !event.y) return;
+    if (!connection.isConnected || globalPowerControlsDisabled || !event.x || !event.y) return;
 
     const v_y = event.x / 100;
     const v_x = -event.y / 100;
@@ -857,7 +908,7 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
       v_x: v_x,
       v_y: v_y,
     }));
-  }, []);
+  }, [connection.isConnected, globalPowerControlsDisabled]);
 
   // Joystick stop handler
   const handleJoystickStop = useCallback(() => {
@@ -870,6 +921,7 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
 
   // Home position
   const sendHome = useCallback(() => {
+    if (globalPowerControlsDisabled) return;
     const command: WebArmCommand = { command_type: "home" };
     sendArmCommand(command);
     setJointPositions({
@@ -878,7 +930,7 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
       wheel2: 0.0,
       wheel3: 0.0,
     });
-  }, [sendArmCommand]);
+  }, [globalPowerControlsDisabled, sendArmCommand]);
 
   // Emergency stop
   const emergencyStop = useCallback(() => {
@@ -1039,9 +1091,35 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
               isAuthenticated={sessionActive}
               fleetStatus={effectiveFleetStatus}
               recordingStore={recordingStore}
+              powerSnapshotsByEntity={standbyPower.snapshotsByEntity}
             />
           ) : (
             <>
+          <PowerControlPanel
+            entityId={viewedEntityId}
+            selectedEntityId={globalSelectedEntity}
+            snapshot={standbyPower.snapshot}
+            isConnected={connection.isConnected}
+            isAuthenticated={sessionActive}
+            isPending={standbyPower.isPending}
+            lastError={standbyPower.lastError}
+            lastRejectedCommand={standbyPower.lastRejectedCommand}
+            onSetLightSleep={standbyPower.setLightSleep}
+            onSetStandby={standbyPower.setStandby}
+            onWake={standbyPower.wake}
+            onSetCycleInterval={standbyPower.setCycleInterval}
+            onClearError={standbyPower.clearError}
+          />
+
+          {globalPowerDisabledReason && (
+            <div
+              role="status"
+              data-testid="power-controls-disabled-banner"
+              className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2 font-mono text-xs text-amber-200"
+            >
+              {globalPowerDisabledReason}
+            </div>
+          )}
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Location Map Viewer */}
@@ -1117,6 +1195,8 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
                 mediaState={mediaState}
                 onMediaStateChange={updateMediaState}
                 onToggleAudio={toggleAudio}
+                powerDisabled={viewedPowerControlsDisabled}
+                powerDisabledReason={viewedPowerDisabledReason}
               />
             )}
           </div>
@@ -1157,7 +1237,7 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
               isAudioActive={audioControlState === "on"}
               audioReleaseState={audioReleaseState}
               maxHistory={5}
-              onStartAudio={mediaReady ? () => setRoverAudio(true) : undefined}
+              onStartAudio={mediaReady && !viewedPowerControlsDisabled ? () => setRoverAudio(true) : undefined}
               onStopAudio={mediaReady ? () => setRoverAudio(false) : undefined}
               onRetryStopAudio={mediaReady ? () => setRoverAudio(false) : undefined}
               onForceDisconnect={connection.isConnected ? disconnect : undefined}
@@ -1178,6 +1258,8 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
             lastTtsResult={lastTtsResult}
             onSendTts={sendTtsCommand}
             onUpdateTtsConfig={sendTtsConfigUpdate}
+            powerDisabled={globalPowerControlsDisabled}
+            powerDisabledReason={globalPowerDisabledReason}
             onLog={addLog}
           />
 
@@ -1195,7 +1277,15 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
 
                 {/* Joystick Control */}
                 <div className="flex flex-col items-center space-y-4">
-                  <div className="bg-slate-900/50 border-2 border-syntax-cyan/30 rounded-full p-4 md:p-6 relative">
+                  <div
+                    className={`bg-slate-900/50 border-2 border-syntax-cyan/30 rounded-full p-4 md:p-6 relative ${
+                      !connection.isConnected || globalPowerControlsDisabled
+                        ? "opacity-40 pointer-events-none"
+                        : ""
+                    }`}
+                    aria-disabled={!connection.isConnected || globalPowerControlsDisabled}
+                    data-testid="rover-joystick-container"
+                  >
                     <Joystick
                       size={typeof window !== "undefined" && window.innerWidth < 768 ? 180 : 240}
                       baseColor="rgba(30, 41, 59, 0.8)"
@@ -1203,12 +1293,15 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
                       move={handleJoystickMove}
                       stop={handleJoystickStop}
                       throttle={50}
+                      disabled={!connection.isConnected || globalPowerControlsDisabled}
                     />
                     <div className="absolute inset-0 rounded-full border-2 border-syntax-cyan/40 pointer-events-none shadow-inner"></div>
                   </div>
 
                   <div className="text-slate-400 text-center font-mono text-xs">
-                    {"// drag joystick to move"}
+                    {globalPowerControlsDisabled
+                      ? `// rover disabled (${powerModeLabel(globalPowerMode)})`
+                      : "// drag joystick to move"}
                   </div>
                 </div>
 
@@ -1226,13 +1319,15 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
                     max="1.0"
                     step="0.05"
                     value={roverVelocity.omega_z}
+                    disabled={!connection.isConnected || globalPowerControlsDisabled}
                     onChange={(e) =>
                       setRoverVelocity((prev) => ({
                         ...prev,
                         omega_z: parseFloat(e.target.value),
                       }))
                     }
-                    className="glass-slider w-full"
+                    className="glass-slider w-full disabled:cursor-not-allowed disabled:opacity-40"
+                    data-testid="rover-omega-slider"
                   />
                   <div className="flex justify-between text-xs text-slate-600 font-mono">
                     <span>-1.0</span>
@@ -1261,12 +1356,13 @@ export const RoboRoverControl: React.FC<RoboRoverControlProps> = ({
                 <JointControlPanel
                   jointPositions={jointPositions}
                   onJointChange={updateJoint}
-                  disabled={!connection.isConnected}
+                  disabled={!connection.isConnected || globalPowerControlsDisabled}
                 />
                 <button
                   onClick={sendHome}
-                  disabled={!connection.isConnected}
+                  disabled={!connection.isConnected || globalPowerControlsDisabled}
                   className="w-full py-3 md:py-4 btn-warning rounded-lg font-mono font-bold text-sm md:text-base flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed mt-4 cursor-pointer"
+                  data-testid="arm-home-button"
                 >
                   <Home className="w-4 h-4" />
                   <span>{">"} HOME_POSITION()</span>
