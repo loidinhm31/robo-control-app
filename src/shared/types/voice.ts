@@ -22,7 +22,7 @@ export type {
 } from "./voice-tts";
 
 export type SttProfile = "en-vad-offline" | "vi-vad-offline";
-export type SttState = "loading" | "ready" | "error";
+export type SttState = "loading" | "ready" | "standby" | "error";
 export type SttSourceKind = "browser" | "rover";
 
 export interface SpeechTranscription {
@@ -112,6 +112,14 @@ function verifyVoiceContracts(): void {
     error: null,
   } satisfies SttStatus;
 
+  const standbyStatus = {
+    state: "standby",
+    profile: "en-vad-offline",
+    language: "en",
+    timestamp: 1720000020000,
+    error: null,
+  } satisfies SttStatus;
+
   const startControl = {
     command: "start",
     stream_id: "stream-browser-1",
@@ -128,7 +136,7 @@ function verifyVoiceContracts(): void {
     audio_data: [0, 0.5, -0.5],
   } satisfies VoiceCommandAudioFrame;
 
-  void [browserFixture, roverFixture, readyStatus, startControl, audioFrame];
+  void [browserFixture, roverFixture, readyStatus, standbyStatus, startControl, audioFrame];
 }
 
 void verifyVoiceContracts;

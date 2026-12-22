@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Socket } from "socket.io-client";
-import type { FleetStatus, RecordingClip, ServerToClientEvents, ClientToServerEvents } from "../../shared/types";
+import type {
+  ClientToServerEvents,
+  FleetStatus,
+  PowerStateSnapshot,
+  RecordingClip,
+  ServerToClientEvents,
+} from "../../shared/types";
+import { isRoverInteractive, powerModeLabel } from "../../lib";
 import {
   RecordingClipBrowser,
   RecordingOutputPathControl,
@@ -20,9 +27,10 @@ interface MediaRecordingPageProps {
   isAuthenticated: boolean;
   fleetStatus: FleetStatus | null;
   recordingStore?: UseRecordingStoreResult;
+  powerSnapshotsByEntity?: ReadonlyMap<string, PowerStateSnapshot>;
 }
 
-export function MediaRecordingPage({ socket, playbackOrigin, isConnected, isAuthenticated, fleetStatus, recordingStore: providedStore }: MediaRecordingPageProps) {
+export function MediaRecordingPage({ socket, playbackOrigin, isConnected, isAuthenticated, fleetStatus, recordingStore: providedStore, powerSnapshotsByEntity }: MediaRecordingPageProps) {
   const [outputDirectory, setOutputDirectory] = useState("manual");
   const [roverFilter, setRoverFilter] = useState("");
   const [selectedClip, setSelectedClip] = useState<RecordingClip | null>(null);
@@ -124,7 +132,14 @@ export function MediaRecordingPage({ socket, playbackOrigin, isConnected, isAuth
         <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="font-mono text-xs text-slate-500">{"// manual fleet media"}</p><h1 className="font-mono text-xl font-bold text-syntax-cyan">RECORDING_CONTROL</h1></div><p className="font-mono text-xs text-slate-500">new sessions target: <span className="text-syntax-orange">{selectedEntityId ?? "none"}</span></p></div>
       </div>
       <RecordingOutputPathControl value={outputDirectory} onChange={setOutputDirectory} disabled={!isAuthenticated} />
-      <section aria-labelledby="active-recordings-heading"><div className="mb-3 flex items-center justify-between"><h2 id="active-recordings-heading" className="font-mono text-sm font-bold text-syntax-green">active_sessions</h2><span className="font-mono text-xs text-slate-500">{isAuthenticated ? "signed-in" : "sign-in required"}</span></div><div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">{statuses.length === 0 ? <p className="col-span-full rounded border border-slate-700 p-6 text-center font-mono text-xs text-slate-500">{"// no active rovers"}</p> : statuses.map(({ entityId, status }) => <RecordingSessionControl key={entityId} entityId={entityId} status={status} pending={recordingState.pendingSessions.has(entityId)} canStart={Boolean(isConnected && isAuthenticated && selectedEntityId === entityId && !recordingDirectoryError(outputDirectory))} onStart={() => handleStart(entityId)} onStop={() => status?.recording_id && handleStop(status.recording_id, entityId)} />)}</div></section>
+      <section aria-labelledby="active-recordings-heading"><div className="mb-3 flex items-center justify-between"><h2 id="active-recordings-heading" className="font-mono text-sm font-bold text-syntax-green">active_sessions</h2><span className="font-mono text-xs text-slate-500">{isAuthenticated ? "signed-in" : "sign-in required"}</span></div><div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">{statuses.length === 0 ? <p className="col-span-full rounded border border-slate-700 p-6 text-center font-mono text-xs text-slate-500">{"// no active rovers"}</p> : statuses.map(({ entityId, status }) => {
+        const entityPowerMode = powerSnapshotsByEntity?.get(entityId)?.mode ?? null;
+        const entityInteractive = isRoverInteractive(entityPowerMode);
+        const disabledReason = !entityInteractive
+          ? `Start disabled in ${powerModeLabel(entityPowerMode)} mode; clip playback remains available.`
+          : null;
+        return <RecordingSessionControl key={entityId} entityId={entityId} status={status} pending={recordingState.pendingSessions.has(entityId)} canStart={Boolean(isConnected && isAuthenticated && selectedEntityId === entityId && !recordingDirectoryError(outputDirectory) && entityInteractive)} disabledReason={disabledReason} onStart={() => handleStart(entityId)} onStop={() => status?.recording_id && handleStop(status.recording_id, entityId)} />;
+      })}</div></section>
       {recordingState.error && <p className="rounded border border-syntax-red/50 bg-syntax-red/10 p-3 font-mono text-xs text-syntax-red" role="alert">{recordingState.error}<button type="button" onClick={clearError} className="ml-3 underline">dismiss</button></p>}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(320px,0.85fr)]">
         <RecordingClipBrowser clips={visibleClips} roverFilter={roverFilter} roverIds={roverIds} loading={recordingState.clipListState === "loading"} error={recordingState.clipListError ?? recordingState.deleteError} selectedClipId={selectedClip?.recording_id ?? null} deletingRecordingId={deletingRecordingId} onFilterChange={(entityId) => { setRoverFilter(entityId); requestClipList({ entity_id: entityId || null }); }} onRefresh={refreshClips} onSelect={(clip) => { playbackFailureRecordingIdRef.current = null; setSelectedClip(clip); setPlaybackError(null); }} onDelete={(clip, trigger) => { deleteTriggerRef.current = trigger; setPendingDeleteClip(clip); }} />

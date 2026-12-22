@@ -50,6 +50,13 @@ export const TranscriptionDisplay: React.FC<TranscriptionDisplayProps> = ({
     .filter((item) => item.source_kind === "rover")
     .slice(0, maxHistory);
   const latest = roverHistory[0] ?? null;
+  const retryStopAudioHandler = onRetryStopAudio ?? onStopAudio;
+  const audioControlHandler =
+    audioReleaseState !== "idle"
+      ? retryStopAudioHandler
+      : isAudioActive
+        ? onStopAudio
+        : onStartAudio;
 
   const collapsedContent = (
     <span className="group flex items-center gap-2 rounded-full border border-slate-700/50 bg-slate-900/95 px-3 py-1.5 shadow-lg backdrop-blur-md transition-all hover:shadow-xl">
@@ -99,15 +106,10 @@ export const TranscriptionDisplay: React.FC<TranscriptionDisplayProps> = ({
           </span>
         </div>
 
-        {onStartAudio && onStopAudio && (
+        {audioControlHandler && (
           <button
-            onClick={
-              audioReleaseState !== "idle"
-                ? (onRetryStopAudio ?? onStopAudio)
-                : isAudioActive
-                  ? onStopAudio
-                  : onStartAudio
-            }
+            type="button"
+            onClick={audioControlHandler}
             className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide transition-all ${
               audioReleaseState !== "idle"
                 ? "bg-yellow-500/20 text-yellow-300 hover:bg-yellow-500/30"
@@ -133,10 +135,10 @@ export const TranscriptionDisplay: React.FC<TranscriptionDisplayProps> = ({
         >
           <span>Audio release unconfirmed</span>
           <div className="flex items-center gap-1.5">
-            {(onRetryStopAudio ?? onStopAudio) && (
+            {retryStopAudioHandler && (
               <button
                 type="button"
-                onClick={onRetryStopAudio ?? onStopAudio}
+                onClick={retryStopAudioHandler}
                 className="px-1.5 py-0.5 rounded bg-yellow-500/20 hover:bg-yellow-500/30 font-semibold"
               >
                 Retry

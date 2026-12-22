@@ -99,6 +99,8 @@ interface CameraViewerProps {
   mediaState?: PersistedMediaState;
   onMediaStateChange?: (updater: MediaStateUpdater) => void;
   onToggleAudio?: () => boolean;
+  powerDisabled?: boolean;
+  powerDisabledReason?: string | null;
 }
 
 export const CameraViewer: React.FC<CameraViewerProps> = ({
@@ -117,6 +119,8 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
   mediaState: mediaStateProp,
   onMediaStateChange,
   onToggleAudio,
+  powerDisabled = false,
+  powerDisabledReason = null,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imgRef = useRef<HTMLImageElement>(new Image());
@@ -175,7 +179,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
   const mediaReady = isConnected && isAuthenticated && !!socket && !!recordingEntityId;
   const mediaReadyRef = useRef(mediaReady);
   mediaReadyRef.current = mediaReady;
-  const trackingReady = mediaReady && cameraActive && trackingTargetMatches;
+  const trackingReady = mediaReady && !powerDisabled && cameraActive && trackingTargetMatches;
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>("camera_with_detections");
   const [latestDetections, setLatestDetections] = useState<DetectionFrame | null>(null);
@@ -255,7 +259,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
   const toggleRecording = () => {
     if (!recordingStore || !recordingEntityId || !isAuthenticated || !isConnected) return;
     if (recordingActive && recordingStatus?.recording_id) recordingStore.stopRecording(recordingStatus.recording_id, recordingEntityId);
-    else if (!recordingActive) recordingStore.startRecording(recordingEntityId, "manual");
+    else if (!recordingActive && !powerDisabled) recordingStore.startRecording(recordingEntityId, "manual");
   };
 
   const revokeActiveObjectUrl = useCallback(() => {
@@ -387,7 +391,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
       return;
     }
 
-    if (streamActive && !streamDemandActiveRef.current) {
+    if (!powerDisabled && streamActive && !streamDemandActiveRef.current) {
       streamDemandActiveRef.current = true;
       cameraDemandRef.current = true;
       socket.emit("stream_control", {
@@ -395,11 +399,11 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
         video_enabled: true,
         target_fps: 15,
       });
-    } else if (cameraState === "on" && !streamActive && !cameraDemandRef.current) {
+    } else if (!powerDisabled && cameraState === "on" && !streamActive && !cameraDemandRef.current) {
       cameraDemandRef.current = true;
       socket.emit("camera_control", { command: "start" });
     }
-  }, [cameraState, mediaReady, socket, streamActive]);
+  }, [cameraState, mediaReady, powerDisabled, socket, streamActive]);
 
   useEffect(() => {
     if (!socket || !mediaReady) return;
@@ -943,6 +947,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
     if (!mediaReady || !socket?.connected) return;
 
     if (streamState === "off") {
+      if (powerDisabled) return;
       if (isMediaReleasePending(cameraState)) return;
       if (!effectiveMediaState.cameraEnabled) {
         socket.emit("camera_control", { command: "start" });
@@ -982,6 +987,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
 
   const toggleAudio = () => {
     if (!mediaReady || !socket?.connected) return;
+    if (powerDisabled && resolvedAudioState === "off") return;
     if (onToggleAudio) {
       const nextEnabled = onToggleAudio();
       if (nextEnabled) void activateAudio();
@@ -1015,6 +1021,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
     if (!mediaReady || !socket?.connected) return;
 
     if (cameraState === "off" && streamState === "off") {
+      if (powerDisabled) return;
       cameraDemandRef.current = true;
       socket.emit("camera_control", { command: "start" });
       applyMediaStateUpdate((prev) => ({
@@ -1217,8 +1224,8 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
               <>
                 <button
                     onClick={toggleStream}
-                    disabled={!mediaReady}
-                    className="p-2 bg-white/10 hover:bg-white/20 rounded-lg backdrop-blur-md transition"
+                    disabled={!mediaReady || (powerDisabled && !streamActive && !isMediaReleasePending(streamState))}
+                    className="p-2 bg-white/10 hover:bg-white/20 rounded-lg backdrop-blur-md transition disabled:opacity-40 disabled:cursor-not-allowed"
                     title={
                       streamState === "on"
                         ? "Stop Stream"
@@ -1237,7 +1244,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
                   <button
                     type="button"
                     onClick={toggleRecording}
-                    disabled={!isConnected || !socket || !isAuthenticated || recordingTransition}
+                    disabled={!isConnected || !socket || !isAuthenticated || recordingTransition || (!recordingActive && powerDisabled)}
                     aria-label={recordingActive ? `Stop recording for ${recordingEntityId}` : `Start recording for ${recordingEntityId}`}
                     aria-busy={recordingTransition}
                     data-testid="camera-record-toggle"
@@ -1250,7 +1257,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
 
                 <button
                     onClick={toggleCamera}
-                    className="p-2 bg-white/10 hover:bg-white/20 rounded-lg backdrop-blur-md transition"
+                    className="p-2 bg-white/10 hover:bg-white/20 rounded-lg backdrop-blur-md transition disabled:opacity-40 disabled:cursor-not-allowed"
                     title={
                       cameraActive
                         ? "Turn Camera Off"
@@ -1269,7 +1276,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
                             ? "Retry turn camera off"
                             : "Turn camera on"
                     }
-                    disabled={!mediaReady}
+                    disabled={!mediaReady || (powerDisabled && !cameraActive && !isMediaReleasePending(cameraState))}
                     data-testid="camera-power-toggle"
                 >
                   <Power className={`w-5 h-5 ${!cameraActive ? (isMediaReleasePending(cameraState) || isMediaReleasePending(streamState) ? "text-yellow-400" : "text-red-400") : "text-green-400"}`} />
@@ -1286,7 +1293,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
 
                 <button
                     onClick={toggleAudio}
-                    className="p-2 bg-white/10 hover:bg-white/20 rounded-lg backdrop-blur-md transition"
+                    className="p-2 bg-white/10 hover:bg-white/20 rounded-lg backdrop-blur-md transition disabled:opacity-40 disabled:cursor-not-allowed"
                     title={
                       resolvedAudioActive
                         ? "Turn Audio Off"
@@ -1305,7 +1312,7 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
                             ? "Retry turn audio off"
                             : "Turn audio on"
                     }
-                    disabled={!mediaReady}
+                    disabled={!mediaReady || (powerDisabled && !resolvedAudioActive && !isMediaReleasePending(resolvedAudioState))}
                     data-testid="audio-power-toggle"
                 >
                   {resolvedAudioActive ? (
@@ -1415,6 +1422,17 @@ export const CameraViewer: React.FC<CameraViewerProps> = ({
         {recordingActive && recordingStatus && (
           <div className="absolute top-4 left-4 rounded-full border border-red-400/70 bg-red-950/80 px-3 py-1.5 font-mono text-xs font-bold text-red-200 shadow-lg" role="status" aria-label={`Recording ${formatRecordingElapsed(recordingElapsed)} elapsed`} data-testid="camera-recording-indicator">
             <span className="mr-2 inline-block h-2 w-2 rounded-full bg-red-400 motion-safe:animate-pulse" aria-hidden="true" />REC {formatRecordingElapsed(recordingElapsed)}
+          </div>
+        )}
+
+        {powerDisabled && (
+          <div
+            className="absolute top-4 left-4 right-16 z-20 rounded-lg border border-amber-500/40 bg-slate-950/90 px-3 py-2 font-mono text-xs text-amber-200 shadow-lg"
+            role="status"
+            data-testid="camera-power-disabled-banner"
+          >
+            {powerDisabledReason ??
+              "Camera, audio, and tracking controls disabled while rover is not active."}
           </div>
         )}
 

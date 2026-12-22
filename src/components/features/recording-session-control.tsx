@@ -6,6 +6,7 @@ export interface RecordingSessionControlProps {
   entityId: string;
   status?: RecordingSessionStatus;
   canStart: boolean;
+  disabledReason?: string | null;
   pending: boolean;
   onStart: () => void;
   onStop: () => void;
@@ -38,6 +39,7 @@ export function RecordingSessionControl({
   entityId,
   status,
   canStart,
+  disabledReason = null,
   pending,
   onStart,
   onStop,
@@ -79,6 +81,11 @@ export function RecordingSessionControl({
         {pending || state === "starting" || state === "stopping" ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" /> : active ? <CircleStop className="h-4 w-4" aria-hidden="true" /> : <Play className="h-4 w-4" aria-hidden="true" />}
         {pending ? "WAITING..." : active ? "STOP RECORDING" : "START RECORDING"}
       </button>
+      {!active && !canStart && disabledReason && (
+        <p className="mt-2 font-mono text-[11px] text-amber-300" data-testid={`recording-disabled-reason-${entityId}`}>
+          {disabledReason}
+        </p>
+      )}
     </article>
   );
 }

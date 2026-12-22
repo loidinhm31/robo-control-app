@@ -37,9 +37,16 @@ export function sanitizeStatusError(value: string | null): string | null {
 
 function statusLabel(status: SttStatus | null): string {
   if (!status) return "Unknown";
-  if (status.state === "ready") return "Ready";
-  if (status.state === "loading") return "Loading";
-  return "Error";
+  switch (status.state) {
+    case "ready":
+      return "Ready";
+    case "loading":
+      return "Loading";
+    case "standby":
+      return "Standby";
+    case "error":
+      return "Error";
+  }
 }
 
 export const VoiceCommandPanel: React.FC<VoiceCommandPanelProps> = ({

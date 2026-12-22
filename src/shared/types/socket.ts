@@ -67,14 +67,10 @@ import type {
   RecordingScheduleSnapshot,
 } from "./recording-schedule";
 import type {
-  PowerCommandSocketResult,
-  PowerHistoryQuery,
-  PowerHistoryResult,
-  PowerPolicyRequest,
-  PowerStatus,
-  PowerTransition,
-  PowerWakeRequest,
-  PowerWakeResult,
+  CommandRejectedPayload,
+  PowerCommandReply,
+  PowerCommandRequest,
+  PowerStateSnapshot,
 } from "./power";
 
 export interface LegacyAudioFrameEvent {
@@ -187,11 +183,9 @@ export interface ServerToClientEvents {
   recording_schedule_snapshot: (snapshot: RecordingScheduleSnapshot) => void;
   recording_occurrence_status: (occurrence: RecordingOccurrence) => void;
   recording_scheduler_status: (status: RecordingSchedulerStatus) => void;
-  power_status: (status: PowerStatus) => void;
-  power_transition: (transition: PowerTransition) => void;
-  power_command_result: (result: PowerCommandSocketResult) => void;
-  power_wake_result: (result: PowerWakeResult) => void;
-  power_history_result: (result: PowerHistoryResult) => void;
+  power_state: (snapshot: PowerStateSnapshot) => void;
+  power_command_result: (reply: PowerCommandReply) => void;
+  command_rejected: (payload: CommandRejectedPayload) => void;
 }
 
 export interface ClientToServerEvents {
@@ -224,9 +218,7 @@ export interface ClientToServerEvents {
   recording_command: (command: { command: SchedulerMediaOverrideCommand }) => void;
   recording_schedule_command: (command: RecordingScheduleCommand) => void;
   recording_schedule_query: (query: RecordingScheduleQuery) => void;
-  power_policy: (request: PowerPolicyRequest) => void;
-  power_wake: (request: PowerWakeRequest) => void;
-  power_history: (query: PowerHistoryQuery) => void;
+  power_command: (request: PowerCommandRequest) => void;
   performance_control: (control: { enabled: boolean }) => void;
 }
 

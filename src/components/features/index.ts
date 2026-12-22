@@ -12,4 +12,5 @@ export { RecordingClipBrowser } from "./recording-clip-browser";
 export { RecordingPlaybackPanel } from "./recording-playback-panel";
 export { RecordingOccurrenceStatus } from "./recording-occurrence-status";
 export { RecordingScheduleEditor } from "./recording-schedule-editor";
+export { PowerControlPanel } from "./power-control-panel";
 export { RecordingScheduleList } from "./recording-schedule-list";

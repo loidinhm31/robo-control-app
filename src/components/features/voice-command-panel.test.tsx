@@ -90,4 +90,26 @@ describe("VoiceCommandPanel", () => {
       .toHaveLength(160);
     expect(sanitizeStatusError("bad\u0000status")).toBe("bad status");
   });
+
+  it("renders Standby badge when SttState is standby", () => {
+    render(
+      <VoiceCommandPanel
+        captureState="idle"
+        audioLevel={0}
+        captureError={null}
+        sttStatus={{ ...status, state: "standby" }}
+        selectedTargetEntityId="rover-a"
+        capturedTargetEntityId={null}
+        transcriptions={[]}
+        canStart={false}
+        disabledReason="Central STT is in standby."
+        onToggleCapture={vi.fn(async () => undefined)}
+      />,
+    );
+
+    expect(screen.getByText("Standby")).toBeTruthy();
+    expect(screen.getByTestId("voice-command-disabled-reason").textContent).toBe(
+      "Central STT is in standby.",
+    );
+  });
 });

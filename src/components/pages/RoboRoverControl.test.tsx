@@ -9,6 +9,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type {
+  PowerCommandRequest,
   ResourceSnapshot,
   SpeechTranscription,
   SttStatus,
@@ -63,7 +64,9 @@ vi.mock("socket.io-client", () => ({
   io: socketMock.io,
 }));
 
-import { readMediaState, writeMediaState } from "../../lib";
+import { MEDIA_RELEASE_UNCONFIRMED_MS, readMediaState, writeMediaState } from "../../lib";
+import { powerStateFixtures } from "../../shared/types/power-fixtures";
+import { recordingClipFixture } from "../../shared/types/recording-fixtures";
 import { RoboRoverControl } from "./RoboRoverControl";
 
 const readyStatus: SttStatus = {
@@ -915,5 +918,329 @@ describe("RoboRoverControl unified media persistence and sync", () => {
     });
     expect(screen.getByTestId("camera-power-toggle").getAttribute("aria-label")).toBe("Stopping camera");
     expect(screen.getByTestId("audio-power-toggle").getAttribute("aria-label")).toBe("Stopping audio");
+  });
+});
+
+describe("RoboRoverControl Phase 04 standby power integration", () => {
+  beforeEach(() => {
+    resetWebStorage("localStorage");
+    resetWebStorage("sessionStorage");
+    socketMock.current = new FakeSocket();
+    socketMock.io.mockReset();
+    socketMock.io.mockImplementation(() => socketMock.current);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("disables rover-bound controls in Standby while keeping Wake, STOP, and clip browsing/playback usable", async () => {
+    render(<RoboRoverControl />);
+    await waitFor(() => expect(socketMock.io).toHaveBeenCalledTimes(1));
+    const socket = socketMock.current!;
+
+    act(() => {
+      socket.dispatch("connect");
+      socket.dispatch("auth_token", "header.payload.signature");
+      socket.dispatch("fleet_status", {
+        selected_entity: "rover-a",
+        fleet_roster: ["rover-a", "rover-b"],
+        timestamp: 10,
+      });
+      socket.dispatch("stt_status", { ...readyStatus, state: "standby" });
+      socket.dispatch("power_state", {
+        ...powerStateFixtures.standby,
+        entity_id: "rover-a",
+      });
+    });
+
+    expect(screen.getByTestId("power-control-panel")).toBeTruthy();
+    expect(screen.getByTestId("power-mode-badge").textContent).toContain("STANDBY");
+    expect(screen.getByTestId("power-controls-disabled-banner").textContent).toContain(
+      "Standby",
+    );
+
+    // Drive/arm controls disabled
+    expect((screen.getByTestId("rover-omega-slider") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByTestId("arm-home-button") as HTMLButtonElement).disabled).toBe(true);
+
+    // Camera/audio/stream/record toggles disabled in Standby
+    fireEvent.click(screen.getByTestId("camera-feed-open"));
+    expect((screen.getByTestId("camera-stream-toggle") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("camera-power-toggle") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("audio-power-toggle") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("camera-record-toggle") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("camera-power-disabled-banner")).toBeTruthy();
+
+    // [ STOP ] stays enabled
+    const stopButton = screen.getByText("[ STOP ]").closest("button") as HTMLButtonElement;
+    expect(stopButton.disabled).toBe(false);
+
+    // Recordings view disables manual Start while keeping clip browsing & playback usable
+    fireEvent.click(screen.getByTestId("recordings-view-tab"));
+    expect((screen.getByTestId("recording-start-rover-a") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("recording-disabled-reason-rover-a").textContent).toContain("Standby");
+
+    const clipListReq = socket.emit.mock.calls.find(([event]) => event === "recording_clip_list")?.[1] as { request_id: string };
+    act(() => {
+      socket.dispatch("recording_clip_list_result", {
+        protocol_version: 1,
+        request_id: clipListReq.request_id,
+        accepted: true,
+        clips: [recordingClipFixture],
+        reason_code: null,
+        detail: null,
+      });
+    });
+    fireEvent.click(screen.getByText(recordingClipFixture.relative_path));
+    expect(socket.emit).toHaveBeenCalledWith(
+      "recording_playback_ticket",
+      expect.objectContaining({ recording_id: recordingClipFixture.recording_id }),
+    );
+
+    // Return to control view and click Wake -> emits power_command wake; active restores controls
+    fireEvent.click(screen.getByTestId("control-view-tab"));
+    socket.emit.mockClear();
+    fireEvent.click(screen.getByTestId("power-wake-btn"));
+    const powerCall = socket.emit.mock.calls.find(([event]) => event === "power_command");
+    expect(powerCall).toBeDefined();
+    const wakeReq = powerCall![1] as PowerCommandRequest;
+    expect(wakeReq).toMatchObject({
+      protocol_version: 1,
+      entity_id: "rover-a",
+      action: "wake",
+    });
+
+    act(() => {
+      socket.dispatch("power_command_result", {
+        protocol_version: 1,
+        request_id: wakeReq.request_id,
+        accepted: true,
+        reason_code: null,
+        detail: null,
+        snapshot: { ...powerStateFixtures.active, entity_id: "rover-a" },
+      });
+    });
+
+    expect((screen.getByTestId("rover-omega-slider") as HTMLInputElement).disabled).toBe(false);
+    expect((screen.getByTestId("arm-home-button") as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByTestId("power-controls-disabled-banner")).toBeNull();
+  });
+
+  it("zeros roverVelocity on standby/light_sleep so waking to active does not re-emit stale non-zero velocity", async () => {
+    vi.useFakeTimers();
+    try {
+      render(<RoboRoverControl />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const socket = socketMock.current!;
+
+      act(() => {
+        socket.dispatch("connect");
+        socket.dispatch("auth_token", "header.payload.signature");
+        socket.dispatch("fleet_status", {
+          selected_entity: "rover-a",
+          fleet_roster: ["rover-a"],
+          timestamp: 10,
+        });
+        socket.dispatch("power_state", {
+          ...powerStateFixtures.active,
+          entity_id: "rover-a",
+          updated_at_ms: 1_000,
+        });
+      });
+
+      act(() => {
+        vi.advanceTimersByTime(150);
+      });
+
+      const omegaSlider = screen.getByTestId("rover-omega-slider") as HTMLInputElement;
+      fireEvent.change(omegaSlider, { target: { value: "0.5" } });
+      expect(omegaSlider.value).toBe("0.5");
+      expect(socket.emit).toHaveBeenCalledWith("rover_command", {
+        command_type: "velocity",
+        v_x: 0,
+        v_y: 0,
+        omega_z: 0.5,
+      });
+
+      // Enter Light Sleep -> velocity resets to zero
+      act(() => {
+        socket.dispatch("power_state", {
+          ...powerStateFixtures.light_sleep,
+          entity_id: "rover-a",
+          updated_at_ms: 2_000,
+        });
+      });
+      expect(omegaSlider.disabled).toBe(true);
+      expect(omegaSlider.value).toBe("0");
+
+      // Advance past throttle window and wake back to Active -> must not re-emit omega_z=0.5
+      act(() => {
+        vi.advanceTimersByTime(150);
+      });
+      socket.emit.mockClear();
+
+      act(() => {
+        socket.dispatch("power_state", {
+          ...powerStateFixtures.active,
+          entity_id: "rover-a",
+          updated_at_ms: 3_000,
+        });
+      });
+      expect(omegaSlider.disabled).toBe(false);
+      expect(omegaSlider.value).toBe("0");
+
+      const roverCommands = socket.emit.mock.calls
+        .filter(([event]) => event === "rover_command")
+        .map(([, payload]) => payload as { command_type: string; v_x?: number; v_y?: number; omega_z?: number });
+      expect(roverCommands.every((cmd) => (cmd.v_x ?? 0) === 0 && (cmd.v_y ?? 0) === 0 && (cmd.omega_z ?? 0) === 0)).toBe(true);
+      expect(socket.emit).not.toHaveBeenCalledWith(
+        "rover_command",
+        expect.objectContaining({ omega_z: 0.5 }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("allows stopping active audio and retrying release in TranscriptionDisplay during Light Sleep and Standby while blocking new audio and TTS", async () => {
+    vi.useFakeTimers();
+    try {
+      render(<RoboRoverControl />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const socket = socketMock.current!;
+
+      act(() => {
+        socket.dispatch("connect");
+        socket.dispatch("auth_token", "header.payload.signature");
+        socket.dispatch("fleet_status", {
+          selected_entity: "rover-a",
+          fleet_roster: ["rover-a"],
+          timestamp: 10,
+        });
+        socket.dispatch("power_state", {
+          ...powerStateFixtures.active,
+          entity_id: "rover-a",
+          updated_at_ms: 1_000,
+        });
+      });
+
+      // Open TranscriptionDisplay and Voice panel, start rover audio while Active
+      fireEvent.click(screen.getByText(/STT unknown/i));
+      fireEvent.click(screen.getByText("Voice"));
+      fireEvent.click(screen.getByText("Speak Message"));
+      fireEvent.click(screen.getByRole("button", { name: "Rover audio Start" }));
+      expect(socket.emit).toHaveBeenCalledWith("audio_control", { command: "start" });
+
+      act(() => {
+        socket.dispatch("media_state", {
+          entity_id: "rover-a",
+          camera_enabled: false,
+          stream_enabled: false,
+          audio_enabled: true,
+          updated_at_ms: 1_100,
+        });
+      });
+      expect(screen.getByRole("button", { name: "Rover audio Stop" })).toBeTruthy();
+
+      // Transition to Light Sleep -> stopping active audio remains enabled, TTS playback is blocked
+      socket.emit.mockClear();
+      act(() => {
+        socket.dispatch("power_state", {
+          ...powerStateFixtures.light_sleep,
+          entity_id: "rover-a",
+          updated_at_ms: 2_000,
+        });
+      });
+
+      const ttsInput = screen.getByTestId("tts-text-input") as HTMLInputElement;
+      const ttsSubmit = screen.getByTestId("tts-submit-button") as HTMLButtonElement;
+      fireEvent.change(ttsInput, { target: { value: "hello rover" } });
+      expect(ttsSubmit.disabled).toBe(true);
+      fireEvent.click(ttsSubmit);
+      expect(socket.emit).not.toHaveBeenCalledWith("tts_command", expect.anything());
+
+      const lightSleepStopBtn = screen.getByRole("button", { name: "Rover audio Stop" }) as HTMLButtonElement;
+      expect(lightSleepStopBtn.disabled).toBe(false);
+      fireEvent.click(lightSleepStopBtn);
+      expect(socket.emit).toHaveBeenCalledWith("audio_control", { command: "stop" });
+      expect(screen.getByRole("button", { name: "Rover audio Stopping..." })).toBeTruthy();
+
+      // Unconfirmed release -> retry stop works during Light Sleep
+      act(() => {
+        vi.advanceTimersByTime(MEDIA_RELEASE_UNCONFIRMED_MS);
+      });
+      expect(screen.getByTestId("audio-release-unconfirmed")).toBeTruthy();
+      socket.emit.mockClear();
+      fireEvent.click(screen.getByRole("button", { name: "Retry audio Stop" }));
+      expect(socket.emit).toHaveBeenCalledWith("audio_control", { command: "stop" });
+      expect(screen.getByRole("button", { name: "Rover audio Stopping..." })).toBeTruthy();
+
+      // Confirm release -> Start button must remain hidden in Light Sleep
+      act(() => {
+        socket.dispatch("media_state", {
+          entity_id: "rover-a",
+          camera_enabled: false,
+          stream_enabled: false,
+          audio_enabled: false,
+          updated_at_ms: 2_500,
+        });
+      });
+      expect(screen.queryByRole("button", { name: "Rover audio Start" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Rover audio Stop" })).toBeNull();
+
+      // Return to Active -> can start audio again
+      socket.emit.mockClear();
+      act(() => {
+        socket.dispatch("power_state", {
+          ...powerStateFixtures.active,
+          entity_id: "rover-a",
+          updated_at_ms: 3_000,
+        });
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Rover audio Start" }));
+      expect(socket.emit).toHaveBeenCalledWith("audio_control", { command: "start" });
+      act(() => {
+        socket.dispatch("media_state", {
+          entity_id: "rover-a",
+          camera_enabled: false,
+          stream_enabled: false,
+          audio_enabled: true,
+          updated_at_ms: 3_100,
+        });
+      });
+
+      // Transition to Standby -> stopping active audio remains enabled, TTS and starting new audio remain blocked
+      socket.emit.mockClear();
+      act(() => {
+        socket.dispatch("power_state", {
+          ...powerStateFixtures.standby,
+          entity_id: "rover-a",
+          updated_at_ms: 4_000,
+        });
+      });
+      expect((screen.getByTestId("tts-submit-button") as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "Rover audio Stop" }));
+      expect(socket.emit).toHaveBeenCalledWith("audio_control", { command: "stop" });
+
+      act(() => {
+        socket.dispatch("media_state", {
+          entity_id: "rover-a",
+          camera_enabled: false,
+          stream_enabled: false,
+          audio_enabled: false,
+          updated_at_ms: 4_100,
+        });
+      });
+      expect(screen.queryByRole("button", { name: "Rover audio Start" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Rover audio Stop" })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -150,6 +150,9 @@ const configState: TtsConfigState = {
 interface RenderVoiceControlsOptions {
   isAuthenticated?: boolean;
   isConnected?: boolean;
+  sttStatus?: SttStatus | null;
+  powerDisabled?: boolean;
+  powerDisabledReason?: string | null;
   lastTtsResult?: TtsCommandResult | null;
   ttsConfigState?: TtsConfigState | null;
   voiceStatuses?: readonly VoiceStatus[];
@@ -174,7 +177,11 @@ function renderControls(
       socket={socket as unknown as BrowserVoiceSocket}
       isConnected={viewOptions.isConnected ?? true}
       isAuthenticated={viewOptions.isAuthenticated ?? true}
-      sttStatus={readyStatus}
+      sttStatus={
+        viewOptions.sttStatus === undefined ? readyStatus : viewOptions.sttStatus
+      }
+      powerDisabled={viewOptions.powerDisabled}
+      powerDisabledReason={viewOptions.powerDisabledReason}
       selectedEntityId="rover-a"
       browserTranscriptions={[]}
       ttsConfigState={viewOptions.ttsConfigState ?? configState}
@@ -603,5 +610,31 @@ describe("VoiceControls regressions", () => {
     fireEvent.click(screen.getByTestId("voice-accordion-tts-config"));
     expect(screen.getByTestId("voice-accordion-tts-config").getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByTestId("voice-accordion-speak").getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("blocks browser STT capture when sttStatus.state is standby and blocks voice actions when powerDisabled is true", () => {
+    const socket = new FakeSocket();
+    renderControls(socket, {
+      sttStatus: { ...readyStatus, state: "standby" },
+      powerDisabled: true,
+      powerDisabledReason: "Rover controls disabled (Standby).",
+    });
+
+    expect(screen.getByText("Standby")).toBeTruthy();
+    expect(screen.getByTestId("voice-command-disabled-reason").textContent).toBe(
+      "Central STT is in standby.",
+    );
+    expect(
+      (screen.getByTestId("voice-command-toggle") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("tts-submit-button") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(screen.getByTestId("tts-disabled-reason").textContent).toBe(
+      "Rover controls disabled (Standby).",
+    );
+    expect(
+      (screen.getByTestId("walkie-toggle") as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 });
